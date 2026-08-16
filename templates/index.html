@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JARVIS - Personal AI Assistant</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+    <div class="app-container">
+
+        <!-- =========================================================
+           SIDEBAR
+        ========================================================= -->
+        <aside class="sidebar">
+            
+            <div class="sidebar-brand">
+                <div class="sidebar-logo">🌐</div>
+                <div>
+                    <h2>JARVIS</h2>
+                    <span>AI Assistant</span>
+                </div>
+            </div>
+
+            <!-- New Chat Button -->
+            <button id="newChatButton" class="sidebar-new-chat" type="button">
+                <span class="plus-icon" aria-hidden="true">+</span>
+                New Chat
+            </button>
+
+            <!-- Temporary Chat Toggle Button -->
+            <button id="tempChatToggle" class="sidebar-new-chat" type="button" style="margin-top: -10px; background: #1a1622; border-color: #382626; color: #ff9b9b;">
+                <span class="plus-icon" aria-hidden="true">👻</span>
+                Temp Chat: OFF
+            </button>
+
+            <!-- Sidebar Navigation Links -->
+            <nav class="sidebar-navigation">
+                <button class="sidebar-item active" type="button">
+                    <span>💬</span> Chat
+                </button>
+                <button class="sidebar-item" type="button">
+                    <span>🧠</span> Explore AI
+                </button>
+                <button class="sidebar-item" type="button">
+                    <span>⏱️</span> History
+                </button>
+            </nav>
+
+            <!-- History Section -->
+            <div class="history-section">
+                <div class="history-title">Recent Chats</div>
+                <div class="history-list">
+                    <!-- Dynamically populated by script.js -->
+                </div>
+            </div>
+
+            <!-- Sidebar Bottom / Account, Settings & Status -->
+            <div class="sidebar-bottom">
+                {% if current_user %}
+                <div class="sidebar-item" style="cursor: default; opacity: 0.9;">
+                    <span>👤</span> {{ current_user['display_name'] }}
+                </div>
+                {% endif %}
+                <button id="settingsButton" class="sidebar-item" type="button">
+                    <span>⚙️</span> Settings
+                </button>
+                <div class="api-status">
+                    <div class="status-dot"></div>
+                    <span>JARVIS Online</span>
+                </div>
+            </div>
+
+        </aside>
+
+        <!-- =========================================================
+           MAIN CONTENT CONTAINER
+        ========================================================= -->
+        <main class="main-content">
+
+            <!-- Chat Header -->
+            <header class="chat-header">
+                <button id="sidebarToggle" class="sidebar-toggle" type="button" aria-label="Toggle Sidebar">
+                    ≡
+                </button>
+
+                <div class="mobile-brand">
+                    <div class="brand-icon">🌐</div>
+                    <div>
+                        <h1>JARVIS</h1>
+                        <p>
+                            Your personal AI assistant
+                            <span id="tempChatBadge" class="temp-badge" style="display: none;">• Temporary Chat</span>
+                        </p>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Chat Body (Scrollable Area) -->
+            <div id="chatBody" class="chat-body">
+
+                <!-- Welcome Section -->
+                <div class="welcome-section">
+                    <div class="welcome-icon">🌐</div>
+                    <h2 id="welcomeGreeting">Yo, what's good?</h2>
+                    <p>Ask questions, learn something new, or explore your ideas with JARVIS.</p>
+
+                    <!-- Suggestions Grid -->
+                    <div class="suggestions">
+                        <div class="suggestion-card" data-prompt="Explain artificial intelligence in simple words">
+                            <span class="suggestion-icon">🧠</span>
+                            <span>Explain AI simply</span>
+                        </div>
+                        <div class="suggestion-card" data-prompt="Teach me Python programming from beginner level">
+                            <span class="suggestion-icon">💻</span>
+                            <span>Learn Python</span>
+                        </div>
+                        <div class="suggestion-card" data-prompt="Give me some interesting project ideas for a beginner programmer">
+                            <span class="suggestion-icon">💡</span>
+                            <span>Get project ideas</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Explore AI Workspace -->
+                <section id="exploreWorkspace" class="explore-workspace" hidden aria-labelledby="exploreWorkspaceTitle">
+                    <div class="explore-workspace-header">
+                        <span class="explore-workspace-kicker">JARVIS LABS</span>
+                        <h2 id="exploreWorkspaceTitle">Explore what JARVIS can do.</h2>
+                        <p>Pick a ready-made prompt, choose a working persona, or try a focused AI tool.</p>
+                    </div>
+
+                    <div class="explore-persona-panel">
+                        <div>
+                            <span class="explore-section-label">PERSONA</span>
+                            <strong id="activePersonaName">Balanced Assistant</strong>
+                        </div>
+                        <div class="explore-persona-options" role="group" aria-label="Choose JARVIS persona">
+                            <button class="persona-option active" type="button" data-persona="Balanced Assistant" data-persona-instruction="Be helpful, clear, and balanced.">Balanced</button>
+                            <button class="persona-option" type="button" data-persona="Strict Tech Tutor" data-persona-instruction="Teach step by step, challenge assumptions, and focus on technical accuracy.">Tech Tutor</button>
+                            <button class="persona-option" type="button" data-persona="Brainstorming Partner" data-persona-instruction="Generate bold alternatives, creative connections, and practical next steps.">Brainstorm</button>
+                            <button class="persona-option" type="button" data-persona="Creative Mode" data-persona-instruction="Use vivid imagination, expressive language, and original ideas.">Creative</button>
+                        </div>
+                    </div>
+
+                    <div class="explore-section-heading">
+                        <span>Prompt Library</span>
+                        <small>One click to start</small>
+                    </div>
+                    <div class="explore-prompt-library">
+                        <article class="explore-category-card">
+                            <div class="explore-category-title"><span>⌘</span><strong>Development</strong></div>
+                            <button class="explore-prompt-card" type="button" data-prompt="Review this code for bugs, security issues, and improvements. Explain each recommendation clearly.">Code review</button>
+                            <button class="explore-prompt-card" type="button" data-prompt="Explain this programming concept step by step, then give me a small example and a practice exercise.">Explain a concept</button>
+                            <button class="explore-prompt-card" type="button" data-prompt="Help me debug this error. Ask for the missing context first, then provide a systematic fix.">Debug an error</button>
+                        </article>
+                        <article class="explore-category-card">
+                            <div class="explore-category-title"><span>✦</span><strong>Writing</strong></div>
+                            <button class="explore-prompt-card" type="button" data-prompt="Rewrite this text to be clearer, more polished, and natural while preserving my meaning.">Polish my writing</button>
+                            <button class="explore-prompt-card" type="button" data-prompt="Turn this rough idea into a concise outline with a strong opening, logical sections, and a memorable conclusion.">Build an outline</button>
+                            <button class="explore-prompt-card" type="button" data-prompt="Act as an editor and give constructive feedback on the tone, structure, clarity, and strongest parts of this text.">Get editorial feedback</button>
+                        </article>
+                        <article class="explore-category-card">
+                            <div class="explore-category-title"><span>◎</span><strong>Ideas & Learning</strong></div>
+                            <button class="explore-prompt-card" type="button" data-prompt="Help me brainstorm ten original ideas for a project, including the audience, core feature, and first step.">Brainstorm ideas</button>
+                            <button class="explore-prompt-card" type="button" data-prompt="Teach me this topic like a patient mentor. Start with the basics and check my understanding as we go.">Learn something new</button>
+                            <button class="explore-prompt-card" type="button" data-prompt="Analyze this idea from multiple perspectives, including benefits, risks, hidden assumptions, and practical next steps.">Analyze an idea</button>
+                        </article>
+                    </div>
+
+                    <div class="explore-section-heading">
+                        <span>Tool Showcase</span>
+                        <small>Focused workflows</small>
+                    </div>
+                    <div class="explore-tools-grid">
+                        <button id="exploreImageAnalyzer" class="explore-tool-card" type="button">
+                            <span class="explore-tool-icon">▧</span>
+                            <span><strong>Image Analyzer</strong><small>Upload an image and ask JARVIS what it sees.</small></span>
+                            <span class="explore-tool-arrow">→</span>
+                        </button>
+                        <button class="explore-tool-card" type="button" data-prompt="Help me plan a focused work session. Ask what I need to accomplish and create a realistic sequence of steps.">
+                            <span class="explore-tool-icon">◷</span>
+                            <span><strong>Focus Planner</strong><small>Turn a goal into a practical action plan.</small></span>
+                            <span class="explore-tool-arrow">→</span>
+                        </button>
+                    </div>
+                </section>
+
+                <!-- History Archive Workspace -->
+                <section id="historyArchiveWorkspace" class="history-archive-workspace" hidden aria-labelledby="historyArchiveTitle">
+                    <div class="history-archive-header">
+                        <div>
+                            <span class="explore-workspace-kicker">JARVIS ARCHIVE</span>
+                            <h2 id="historyArchiveTitle">Your conversation archive.</h2>
+                            <p>Search, organize, export, and reopen your user-scoped conversations.</p>
+                        </div>
+                        <button id="historyArchiveBackButton" class="archive-secondary-button" type="button">Back to Chat</button>
+                    </div>
+                    <div class="history-archive-toolbar">
+                        <label class="archive-search-box" for="historySearchInput">
+                            <span aria-hidden="true">⌕</span>
+                            <input id="historySearchInput" type="search" placeholder="Search conversations and messages…" autocomplete="off">
+                        </label>
+                        <div class="archive-filter-group" role="group" aria-label="History filters">
+                            <button class="archive-filter active" type="button" data-history-filter="all">All</button>
+                            <button class="archive-filter" type="button" data-history-filter="pinned">Pinned</button>
+                        </div>
+                        <button id="historySelectAllButton" class="archive-secondary-button" type="button">Select all</button>
+                        <button id="historyExportSelectedButton" class="archive-primary-button" type="button" disabled>Export selected</button>
+                        <button id="historyDeleteSelectedButton" class="archive-danger-button" type="button" disabled>Delete selected</button>
+                    </div>
+                    <div id="historyArchiveSummary" class="history-archive-summary" aria-live="polite"></div>
+                    <div id="historyArchiveList" class="history-archive-list"></div>
+                    <div id="historyArchiveEmpty" class="history-archive-empty" hidden>
+                        <div class="history-empty-icon">⌁</div>
+                        <strong>No conversations found</strong>
+                        <p>Try a different search or start a new conversation with JARVIS.</p>
+                    </div>
+                </section>
+
+                <!-- Default Greeting Message -->
+
+            </div>
+
+            <!-- =========================================================
+               INPUT AREA (RESTORED TO ORIGINAL LAYOUT)
+            ========================================================= -->
+        <!-- Input Area -->
+            <div class="input-area">
+                
+                <!-- Main Input Box -->
+                <div class="input-box">
+                    
+                    <!-- 1. ATTACHMENT PREVIEW BOX (MOVED HERE!) -->
+                    <div id="attachmentPreview" class="attachment-preview" style="display: none;">
+                        <!-- Content will be injected by JavaScript -->
+                    </div>
+
+                    <!-- 2. Attach Button -->
+                    <button id="attachButton" class="attach-button" type="button" aria-label="Attach file">
+                        +
+                    </button>
+
+                    <!-- Attachment Popup Menu -->
+                    <div id="attachmentMenu" class="attachment-menu">
+                        <button id="photoOption" class="attachment-option" type="button">
+                            <span class="attachment-icon">🖼️</span> Upload Photo
+                        </button>
+                        <button id="cameraOption" class="attachment-option" type="button">
+                            <span class="attachment-icon">📷</span> Take Photo
+                        </button>
+                        <button id="fileOption" class="attachment-option" type="button">
+                            <span class="attachment-icon">📄</span> Upload File
+                        </button>
+                    </div>
+
+                    <!-- Hidden File Inputs -->
+                    <input type="file" id="photoInput" accept="image/*" style="display: none;">
+                    <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display: none;">
+                    <input type="file" id="fileInput" style="display: none;">
+
+                    <!-- Prompt Textarea -->
+                    <textarea id="prompt" placeholder="Ask JARVIS anything..." rows="1"></textarea>
+
+                    <!-- Voice Input Button -->
+                    <button id="voiceInputButton" class="voice-button" type="button" aria-label="Start voice input" title="Voice input">
+                        🎙️
+                    </button>
+
+                    <!-- Send Button -->
+                    <button id="askButton" class="send-button" type="button" aria-label="Send message">
+                        ↑
+                    </button>
+                </div>
+                <div class="composer-meta" aria-live="polite">
+                    <span id="voiceVisualizer" class="voice-visualizer" aria-hidden="true" hidden>
+                        <span></span><span></span><span></span><span></span><span></span>
+                    </span>
+                    <span id="composerStatus">Ready</span>
+                </div>
+                <div class="input-hint">JARVIS may make mistakes. Please verify!</div>
+            </div>
+
+    </div>
+    <script src="{{ url_for('static', filename='wallpaper.js') }}"></script>
+
+    <!-- =========================================================
+       CAMERA MODAL
+    ========================================================= -->
+    <div id="cameraModal" class="custom-modal">
+        <div class="custom-modal-box" style="max-width: 500px;">
+            <h3 style="margin-bottom: 16px;">Take a Photo</h3>
+            
+            <div class="camera-container">
+                <!-- Video element to show the live webcam feed -->
+                <video id="cameraStream" autoplay playsinline style="width: 100%; border-radius: 8px; background: #000;"></video>
+                <!-- Hidden canvas to capture the freeze-frame -->
+                <canvas id="cameraCanvas" style="display: none;"></canvas>
+            </div>
+            
+            <div class="custom-modal-buttons" style="margin-top: 20px;">
+                <button id="closeCameraButton" class="modal-cancel-button" type="button">Cancel</button>
+                <button id="capturePhotoButton" class="modal-confirm-button" type="button" style="background: #4f46e5; color: white;">📸 Capture</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================================
+       DELETE MODAL
+    ========================================================= -->
+    <div id="deleteModal">
+        <div class="delete-modal-box">
+            <div class="delete-modal-icon">🗑</div>
+            <h3>Delete chat?</h3>
+            <p id="deleteModalText">Do you really want to delete this chat?</p>
+            <div class="delete-modal-buttons">
+                <button id="cancelDeleteButton" class="modal-cancel-button" type="button">Cancel</button>
+                <button id="confirmDeleteButton" class="modal-confirm-button" type="button">Delete</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================================
+         MICROPHONE PERMISSION MODAL
+    ========================================================= -->
+    <div id="voicePermissionModal" class="voice-permission-modal" role="dialog" aria-modal="true" aria-labelledby="voicePermissionTitle" aria-describedby="voicePermissionText" hidden>
+        <div class="voice-permission-card">
+            <button id="closeVoicePermissionButton" class="voice-permission-close" type="button" aria-label="Close microphone permission dialog">×</button>
+            <div class="voice-permission-icon" aria-hidden="true">🎙️</div>
+            <h3 id="voicePermissionTitle">Talk to JARVIS</h3>
+            <p id="voicePermissionText">Allow microphone access to speak your prompts instead of typing them. You can change this permission anytime in your browser settings.</p>
+            <div class="voice-permission-actions">
+                <button id="cancelVoicePermissionButton" class="modal-cancel-button" type="button">Not now</button>
+                <button id="allowVoicePermissionButton" class="modal-confirm-button voice-permission-allow" type="button">Allow microphone</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Optional interface sound effects -->
+    <script src="{{ url_for('static', filename='audio.js') }}"></script>
+    <!-- Main JavaScript -->
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+
+</body>
+</html>
