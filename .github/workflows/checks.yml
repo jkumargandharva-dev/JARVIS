@@ -119,7 +119,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      JARVIS_DATABASE: ${{ runner.temp }}/jarvis-live.sqlite3
+      JARVIS_DATABASE: ${{ github.workspace }}/jarvis-live.sqlite3
       JARVIS_PROVIDER: ollama
       OLLAMA_BASE_URL: http://localhost:11434
       OLLAMA_MODEL: smollm2:135m
