@@ -1,35 +1,27 @@
 # JARVIS release check
 
-**Status: local tests and browser review passed; current CI pending.** JARVIS opens directly, defaults to Ollama, and offers optional API-key connections. There are no login, signup, or provider sign-in screens. All example keys remain blank for the user to fill in locally. The selected model and microphone behaviour still need checking on the computer used for the demonstration.
+**Status: local tests, browser review, and all three CI jobs passed.** JARVIS opens directly, defaults to Ollama, and offers optional API-key connections. There are no login, signup, or provider sign-in screens. Local Ollama needs no account credential; all optional API keys remain blank for the user to fill in locally. The selected model and microphone behaviour still need checking on the computer used for the demonstration.
 
 ## Acceptance record
 
 Update this table with the actual result, date, and relevant commit or CI run. Keep credentials and personal conversation content out of the record.
 
-The current update removes the account flows. Its full local suite passed **71 tests**, and the latest interface passed browser review. Current CI results are pending; earlier verified results are recorded separately below.
+The current no-login build is [commit `ba9cec1`](https://github.com/jkumargandharva-dev/JARVIS/commit/ba9cec1f30355687165b2543417725c72940c963). Its full suite passed **71 tests** locally and on both CI platforms, and all three jobs succeeded in [JARVIS checks run 46146741565](https://github.com/jkumargandharva-dev/JARVIS/actions/runs/46146741565). Browser review covered the same source.
 
 | Check | Current evidence | Remaining check |
 | --- | --- | --- |
-| Backend regression suite | **71 tests passed locally** for the current no-login update. | Record the current CI result. |
-| GitHub Actions | **Pending for the current update.** | Record its commit and Ubuntu, Windows, and live Ollama job results. |
+| Backend regression suite | **71 tests passed locally and on Ubuntu and Windows CI** for the current no-login update. | Re-run after relevant code changes. |
+| GitHub Actions | **All three jobs passed:** Ubuntu backend checks, Windows launcher and backend checks, and live Ollama integration. | Re-run after relevant code changes. |
 | Direct workspace and connection controls | **Browser review passed on the latest source:** `/` opens directly into the workspace. Connections lists only Ollama, OpenAI API, Groq, OpenRouter, Gemini, and custom, with no account controls or authorization option. OpenAI shows a blank key, `gpt-5.4-mini`, and separate-billing guidance. The [workspace screenshot](images/jarvis-workspace.jpg) was refreshed from this version. | Recheck after relevant interface changes. |
-| Interface and streaming behaviour | An earlier mocked-provider walkthrough covered chat behaviour. | Repeat the walkthrough against this update and complete a real reply with the selected model. |
-| Saved chats | Passing local regression coverage includes persistence, rename/pin, conversation isolation, and atomic message-pair saves. | Reopen the actual recorded conversation after restarting JARVIS. |
-| Windows launcher | Earlier Windows CI passed setup, dependency reuse, and Flask startup; see the previous-build evidence below. The normal interactive pause branch was statically reviewed only. | Re-run current CI and check normal double-click launch on the student's Windows computer. |
-| Connection checker | Local automated checks passed for metadata/chat modes, failures, and report redaction. | Check the intended provider on the user's computer. |
-| Local Ollama | Real CI inference passed for the previous build; current verification is pending. | Re-run the current integration job and verify the chosen model's performance on the user's computer. |
+| Interface and streaming behaviour | Current automated checks passed, and CI completed two real streamed exchanges through Flask. Browser review confirmed the workspace and connection controls. | Complete a real reply and check Stop in the browser used for recording. |
+| Saved chats | Passing local and CI regression coverage includes persistence, rename/pin, conversation isolation, and atomic message-pair saves. | Reopen the actual recorded conversation after restarting JARVIS. |
+| Windows launcher | Current Windows CI passed `--setup-only` in a path containing spaces, dependency reuse from a different working directory, and Flask startup with a successful `/health` check. The normal interactive pause branch was statically reviewed only. | Check normal double-click launch on the student's Windows computer. |
+| Connection checker | Automated checks passed for metadata/chat modes, failures, and report redaction. Live Ollama CI also passed model discovery and explicit `--chat` generation. | Check the intended provider on the user's computer. |
+| Local Ollama | **Real inference passed in GitHub-hosted Linux CI** with Ollama `v0.40.19` and `smollm2:135m`: model discovery, checker generation, and two streamed Flask turns all completed. | Verify the chosen model's quality and performance on the user's computer. |
 | Cloud provider | **Not verified live.** No provider credential is configured in this build environment. | Configure the intended provider locally and complete one real streamed reply. |
 | Microphone and read-aloud | **Not verified on the user's browser/device.** | Check browser support, permission, recognized text, and audible output. |
 
 Passing model discovery confirms an endpoint can list models. Record a completed `--chat` check separately as evidence of generation. Neither check measures answer quality or establishes support for every model from that provider.
-
-## Previous verified build
-
-[Commit `0f56f1e`](https://github.com/jkumargandharva-dev/JARVIS/commit/0f56f1e477b2ae719a05c095728e54b79e4adca5) passed all three jobs in [JARVIS checks run 46145998709](https://github.com/jkumargandharva-dev/JARVIS/actions/runs/46145998709). These results belong to the earlier implementation; they do not certify the current no-login update.
-
-- **96 backend tests passed** on Ubuntu and Windows.
-- Windows passed `--setup-only` in a path containing spaces, dependency reuse from a different working directory, and Flask startup with a successful `/health` check.
-- Real Ollama `v0.40.19` with `smollm2:135m` passed model discovery (1 model), explicit `--chat` generation (95 reply characters), and two completed streamed Flask turns (108 and 83 reply characters).
 
 The CI model `smollm2:135m` is an integration smoke test, not a recommendation for answer quality or performance. Its successful run does not verify the user's laptop or optional cloud credentials.
 

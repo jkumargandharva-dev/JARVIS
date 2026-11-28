@@ -27,7 +27,7 @@ Only include microphone or read-aloud footage after it works on the recording de
 >
 > The rebuild includes wallpapers, saved conversations, streaming chat, a Windows launcher, and a connection checker. It opens directly without login or signup, defaults to local Ollama, and supports optional compatible API providers using my own keys.
 >
-> An earlier revision passed automated Linux and Windows checks plus real Ollama discovery and streamed replies with the small `smollm2:135m` integration-test model. The current no-login update is being retested. Real replies and microphone checks on my own setup are still pending; the CI smoke model does not establish answer quality or performance on my laptop. Any cloud usage follows the selected provider's limits and billing.
+> The current build passes all 71 backend tests on Linux and Windows. CI also verified Windows setup and real Ollama model discovery, checker generation, and two streamed replies through Flask using the small `smollm2:135m` integration-test model. Local Ollama needs no account credentials; optional cloud connections use my own API keys and follow the provider's limits and billing. Model quality, laptop performance, and microphone checks on my own setup are still pending.
 >
 > JARVIS is an interface around the selected model; I haven’t trained a new language model. My focus is making the workspace useful and understandable as a student project.
 >
