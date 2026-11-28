@@ -3,22 +3,19 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import threading
 import time
 from collections import defaultdict, deque
-from dataclasses import replace
+from contextlib import closing
 from typing import Any
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from flask import Flask, Response, jsonify, redirect, render_template, request, session, stream_with_context
+from flask import Flask, Response, jsonify, redirect, render_template, request, stream_with_context
 
 load_dotenv()
 
 from auth_db import ensure_local_user, init_db
-from auth_routes import auth, current_user, login_required
-import chatgpt_auth
 from persistence_db import (
     add_exchange,
     create_conversation,
@@ -52,20 +49,10 @@ RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("JARVIS_RATE_LIMIT_WINDOW_SECONDS", "6
 ALLOWED_RESPONSE_STYLES = {"balanced", "concise", "detailed", "professional"}
 
 app = Flask(__name__)
-chatgpt_auth.install_log_redaction()
-app.config.update(
-    MAX_CONTENT_LENGTH=MAX_REQUEST_BYTES,
-    SECRET_KEY=os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32),
-    SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.getenv("FLASK_COOKIE_SECURE", "0") == "1",
-    PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
-    JARVIS_REQUIRE_LOGIN=os.getenv("JARVIS_REQUIRE_LOGIN", "0") == "1",
-)
+app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
 allowed_hosts = [host.strip() for host in os.getenv("JARVIS_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",") if host.strip()]
 if "*" not in allowed_hosts:
     app.config["TRUSTED_HOSTS"] = allowed_hosts
-app.register_blueprint(auth)
 init_db()
 init_persistence_db()
 app.config["LOCAL_USER_ID"] = ensure_local_user()
@@ -86,34 +73,8 @@ def _data() -> dict[str, Any]:
 
 
 def _user_id() -> int:
-    return int(current_user()["id"])
-
-
-def _resolve_connection(data: dict[str, Any], *, require_model: bool = True):
-    provider = data.get("provider", default_provider())
-    expected_account_id = data.get("accountId")
-    if provider == "chatgpt" and (not isinstance(expected_account_id, str) or not expected_account_id or len(expected_account_id) > 100):
-        raise chatgpt_auth.ChatGPTAuthError("Choose the intended ChatGPT account in Connection settings before sending this request.", 409, code="chatgpt_account_changed")
-    trusted_token, context = chatgpt_auth.get_access_session(_user_id(), expected_account_id=expected_account_id) if provider == "chatgpt" else (None, None)
-    config = resolve_provider(data, require_model=require_model, chatgpt_token=trusted_token)
-    return replace(config, _chatgpt_session=context) if context else config
-
-
-def _check_chatgpt_session(config, user_id: int) -> None:
-    if config.provider == "chatgpt" and not chatgpt_auth.session_is_active(user_id, config._chatgpt_session):
-        raise chatgpt_auth.ChatGPTAuthError("The ChatGPT account changed or signed out. Connect the intended account and try again.", 401, code="chatgpt_account_changed")
-
-
-def _provider_events(config, messages, user_id: int):
-    _check_chatgpt_session(config, user_id)
-    events = stream_chat(config, messages)
-    try:
-        for event in events:
-            _check_chatgpt_session(config, user_id)
-            yield event
-    finally:
-        if hasattr(events, "close"):
-            events.close()
+    # A legacy login cookie must never select or expose another user's history.
+    return int(app.config["LOCAL_USER_ID"])
 
 
 def _rate_limit_exceeded() -> bool:
@@ -219,14 +180,7 @@ def response_headers(response):
 
 @app.errorhandler(ProviderError)
 def provider_error(error: ProviderError):
-    payload = {"success": False, "error": error.message}
-    if getattr(error, "code", None):
-        payload["code"] = error.code
-    if getattr(error, "request_id", None):
-        payload["requestId"] = error.request_id
-    if getattr(error, "canonical_url", None):
-        payload["canonicalUrl"] = error.canonical_url
-    return jsonify(payload), error.status_code
+    return _json_error(error.message, error.status_code)
 
 
 @app.errorhandler(413)
@@ -240,13 +194,11 @@ def malformed_request(_error):
 
 
 @app.route("/")
-@login_required
 def home():
     return render_template("index.html")
 
 
 @app.route("/settings")
-@login_required
 def settings():
     return redirect("/?settings=1")
 
@@ -257,7 +209,6 @@ def health():
 
 
 @app.route("/api/config")
-@login_required
 def config_api():
     provider = default_provider()
     catalog = provider_catalog()
@@ -270,106 +221,35 @@ def config_api():
         "hasKey": selected["hasKey"],
         "providers": catalog,
         "appVersion": "2.0",
-        "loginRequired": app.config["JARVIS_REQUIRE_LOGIN"],
-        "displayName": current_user()["display_name"],
+        "displayName": "You",
     })
 
 
-@app.route("/api/chatgpt/status")
-@login_required
-def chatgpt_status_api():
-    result = chatgpt_auth.status(_user_id())
-    notice = session.pop("chatgpt_notice", None)
-    if notice:
-        result["notice"] = notice
-    return jsonify(result)
-
-
-@app.route("/api/chatgpt/sign-in", methods=["POST"])
-@login_required
-def chatgpt_sign_in_api():
-    data = _data()
-    account_id = data.get("accountId")
-    reconsent = data.get("reconsent", False)
-    if account_id is not None and (not isinstance(account_id, str) or len(account_id) > 100):
-        return _json_error("Choose a valid saved account.", 400)
-    if not isinstance(reconsent, bool):
-        return _json_error("Reconsent must be true or false.", 400)
-    if _rate_limit_exceeded():
-        return _json_error("Too many sign-in requests. Wait a moment before trying again.", 429)
-    browser_id = session.setdefault("chatgpt_browser_id", secrets.token_urlsafe(32))
-    url = chatgpt_auth.start_sign_in(_user_id(), browser_id, request.host_url, account_id, reconsent)
-    return jsonify({"success": True, "authorizationUrl": url})
-
-
-@app.route("/auth/chatgpt/callback")
-def chatgpt_callback():
-    try:
-        if current_user() is None:
-            raise chatgpt_auth.ChatGPTAuthError("Sign in to your JARVIS workspace, then connect ChatGPT again.", 401)
-        session["chatgpt_notice"] = chatgpt_auth.finish_sign_in(
-            _user_id(), session.get("chatgpt_browser_id"), request.args.to_dict(flat=True)
-        )
-    except ProviderError as error:
-        session["chatgpt_notice"] = error.message
-    except Exception:
-        session["chatgpt_notice"] = "ChatGPT sign-in could not be completed. Choose Continue with ChatGPT to try again."
-    response = redirect("/?settings=1")
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    return response
-
-
-@app.route("/api/chatgpt/select", methods=["POST"])
-@login_required
-def chatgpt_select_api():
-    account_id = _data().get("accountId")
-    if not isinstance(account_id, str) or not account_id or len(account_id) > 100:
-        return _json_error("Choose a valid saved account.", 400)
-    return jsonify(chatgpt_auth.select_account(_user_id(), account_id))
-
-
-@app.route("/api/chatgpt/sign-out", methods=["POST"])
-@login_required
-def chatgpt_sign_out_api():
-    account_id = _data().get("accountId")
-    if account_id is not None and (not isinstance(account_id, str) or len(account_id) > 100):
-        return _json_error("Choose a valid saved account.", 400)
-    return jsonify(chatgpt_auth.sign_out(_user_id(), account_id))
-
-
 @app.route("/api/models", methods=["POST"])
-@login_required
 def models_api():
     if _rate_limit_exceeded():
         return _json_error("Too many connection requests. Please wait a moment and try again.", 429)
-    config = _resolve_connection(_data(), require_model=False)
+    config = resolve_provider(_data(), require_model=False)
     models = list_models(config)
-    _check_chatgpt_session(config, _user_id())
     return jsonify({"success": True, "models": models})
 
 
 @app.route("/api/chat", methods=["POST"])
-@login_required
 def chat_api():
     data = _data()
-    config = _resolve_connection(data)
+    config = resolve_provider(data)
     messages = _chat_messages(data)
-    user_id = _user_id()
     if _rate_limit_exceeded():
         return _json_error("Too many requests. Please wait a moment and try again.", 429)
 
     @stream_with_context
     def generate():
         try:
-            for event in _provider_events(config, messages, user_id):
-                yield json.dumps(event, ensure_ascii=False) + "\n"
+            with closing(stream_chat(config, messages)) as events:
+                for event in events:
+                    yield json.dumps(event, ensure_ascii=False) + "\n"
         except ProviderError as error:
             event = {"type": "error", "message": error.message, "status": error.status_code}
-            if getattr(error, "code", None):
-                event["code"] = error.code
-            if getattr(error, "request_id", None):
-                event["requestId"] = error.request_id
             yield json.dumps(event) + "\n"
         except GeneratorExit:
             raise
@@ -382,7 +262,6 @@ def chat_api():
 
 
 @app.route("/api/conversations", methods=["GET", "POST"])
-@login_required
 def conversations_api():
     user_id = _user_id()
     if request.method == "GET":
@@ -397,7 +276,6 @@ def conversations_api():
 
 
 @app.route("/api/conversations/<int:conversation_id>", methods=["GET", "PATCH", "DELETE"])
-@login_required
 def conversation_api(conversation_id: int):
     user_id = _user_id()
     if request.method == "DELETE":
@@ -427,7 +305,6 @@ def conversation_api(conversation_id: int):
 
 
 @app.route("/api/conversations/<int:conversation_id>/messages", methods=["POST"])
-@login_required
 def conversation_messages_api(conversation_id: int):
     data = _data()
     rows = data.get("messages")
@@ -443,7 +320,6 @@ def conversation_messages_api(conversation_id: int):
 
 
 @app.route("/api/settings", methods=["GET", "PUT"])
-@login_required
 def settings_api():
     if request.method == "GET":
         return jsonify({"success": True, "settings": _without_secrets(get_settings(_user_id()))})
@@ -461,7 +337,6 @@ def settings_api():
 
 
 @app.route("/api/import-local-history", methods=["POST"])
-@login_required
 def import_local_history_api():
     data = _data()
     rows = data.get("conversations")
@@ -488,7 +363,6 @@ def import_local_history_api():
 
 
 @app.route("/ask", methods=["POST"])
-@login_required
 def ask_compatibility():
     """Legacy non-streaming endpoint, now routed through the selected provider."""
     data = _data()
@@ -505,11 +379,12 @@ def ask_compatibility():
                     messages.append({"role": item["role"], "content": text})
     messages.append({"role": "user", "content": question})
     data["messages"] = messages
-    config = _resolve_connection(data)
+    config = resolve_provider(data)
     normalised = _chat_messages(data)
     if _rate_limit_exceeded():
         return _json_error("Too many requests. Please wait a moment and try again.", 429)
-    pieces = [event["content"] for event in _provider_events(config, normalised, _user_id()) if event["type"] == "token"]
+    with closing(stream_chat(config, normalised)) as events:
+        pieces = [event["content"] for event in events if event["type"] == "token"]
     answer = "".join(pieces)
     conversation_id = data.get("conversationId")
     if data.get("saveHistory") is True and isinstance(conversation_id, int) and not isinstance(conversation_id, bool):

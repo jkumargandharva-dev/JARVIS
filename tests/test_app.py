@@ -158,44 +158,77 @@ def test_midstream_failure_is_visible_and_is_not_saved(client, mock_provider):
     assert client.get(f"/api/conversations/{conversation_id}").get_json()["messages"] == []
 
 
-def test_logged_in_users_cannot_read_change_or_append_to_each_others_chats(application):
-    from auth_db import create_email_user
+def test_local_workspace_ignores_old_login_cookies_and_preserves_legacy_history(client, application):
+    from flask import Flask
+    from auth_db import get_db, init_db
+    from persistence_db import add_exchange, create_conversation, get_conversation, save_settings
 
-    application.config["JARVIS_REQUIRE_LOGIN"] = True
-    alice = create_email_user("alice@example.test", "Alice", "test-password-alice")
-    bob = create_email_user("bob@example.test", "Bob", "test-password-bob")
-    first, second = application.test_client(), application.test_client()
-    with first.session_transaction() as state:
-        state["user_id"] = int(alice["id"])
-    with second.session_transaction() as state:
-        state["user_id"] = int(bob["id"])
-    conversation_id = new_conversation(first, "Alice's private chat")
-    url = f"/api/conversations/{conversation_id}"
-    assert second.get(url).status_code == 404
-    assert second.patch(url, json={"title": "Changed"}).status_code == 404
-    assert second.delete(url).status_code == 404
-    assert second.post(url + "/messages", json={"messages": [
+    with get_db() as db:
+        legacy_id = db.execute(
+            "INSERT INTO users (email, display_name, password_hash) VALUES (?, ?, ?)",
+            ("legacy@example.test", "Legacy account", "preserved-legacy-password-hash"),
+        ).lastrowid
+    legacy_chat = create_conversation(legacy_id, "Legacy private chat")
+    assert add_exchange(legacy_id, legacy_chat, "Old question", "Old answer")
+    save_settings(legacy_id, {"notes": "Legacy private preferences"})
+    local_chat = new_conversation(client, "Local workspace chat")
+    legacy_app = Flask("legacy-cookie-test")
+    legacy_app.secret_key = "retired-test-signing-key"
+    legacy_cookie = legacy_app.session_interface.get_signing_serializer(legacy_app).dumps({"user_id": legacy_id})
+    client.set_cookie("session", legacy_cookie)
+    url = f"/api/conversations/{legacy_chat}"
+    assert client.get(url).status_code == 404
+    assert client.patch(url, json={"title": "Changed"}).status_code == 404
+    assert client.delete(url).status_code == 404
+    assert client.post(url + "/messages", json={"messages": [
         {"role": "user", "content": "Question"}, {"role": "assistant", "content": "Answer"},
     ]}).status_code == 404
-    assert second.get("/api/conversations").get_json()["conversations"] == []
-    assert first.get(url).get_json()["conversation"]["title"] == "Alice's private chat"
+    visible = client.get("/api/conversations").get_json()["conversations"]
+    assert [row["id"] for row in visible] == [local_chat]
+    assert client.get("/api/settings").get_json()["settings"] == {}
+    assert client.get("/api/config").get_json()["displayName"] == "You"
+    init_db()
+    legacy_record, legacy_messages = get_conversation(legacy_id, legacy_chat)
+    assert legacy_record["title"] == "Legacy private chat"
+    assert [row["content"] for row in legacy_messages] == ["Old question", "Old answer"]
+    with get_db() as db:
+        assert db.execute("SELECT password_hash FROM users WHERE id = ?", (legacy_id,)).fetchone()[0] == "preserved-legacy-password-hash"
 
 
-def test_optional_login_gates_api_and_accepts_existing_account(client, application):
-    from auth_db import create_email_user
-
-    application.config["JARVIS_REQUIRE_LOGIN"] = True
-    user = create_email_user("student@example.test", "Student", "test-password-long")
-    assert client.get("/api/settings").status_code == 401
-    assert client.get("/").status_code == 302
-    with client.session_transaction() as state:
-        state["csrf_token"] = "test-csrf"
-    response = client.post("/auth/login", data={
-        "csrf_token": "test-csrf", "email": "student@example.test", "password": "test-password-long",
-        "next": "https://unrelated.example/",
-    })
-    assert response.status_code == 302
-    assert response.headers["Location"] == "/"
-    with client.session_transaction() as state:
-        assert state["user_id"] == user["id"]
+def test_workspace_always_opens_without_login_even_with_obsolete_setting(client, application, monkeypatch):
+    monkeypatch.setenv("JARVIS_REQUIRE_LOGIN", "1")
+    monkeypatch.setitem(application.config, "JARVIS_REQUIRE_LOGIN", True)
+    assert client.get("/").status_code == 200
     assert client.get("/api/settings").status_code == 200
+    assert client.get("/api/conversations").status_code == 200
+    config = client.get("/api/config").get_json()
+    assert "loginRequired" not in config
+    assert config["displayName"] == "You"
+    assert application.secret_key is None
+    assert "Set-Cookie" not in client.get("/").headers
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/auth/login"), ("POST", "/auth/login"),
+    ("GET", "/auth/register"), ("POST", "/auth/register"),
+    ("POST", "/auth/logout"), ("GET", "/auth/google"),
+    ("GET", "/auth/google/callback"),
+    ("GET", "/api/chatgpt/status"), ("POST", "/api/chatgpt/sign-in"),
+    ("POST", "/api/chatgpt/select"), ("POST", "/api/chatgpt/sign-out"),
+    ("GET", "/auth/chatgpt/callback"),
+])
+def test_removed_app_authentication_routes_are_unavailable(client, method, path):
+    assert client.open(path, method=method).status_code == 404
+
+
+def test_removed_chatgpt_provider_is_rejected_without_fallback(client):
+    config = client.get("/api/config").get_json()
+    assert config["provider"] == "ollama"
+    assert "chatgpt" not in {provider["id"] for provider in config["providers"]}
+    for endpoint in ("/api/models", "/api/chat"):
+        response = client.post(endpoint, json={
+            "provider": "chatgpt", "accountId": "obsolete-profile", "model": "old-model",
+            "messages": [{"role": "user", "content": "Hello"}],
+        })
+        assert response.status_code == 400
+        assert response.get_json()["success"] is False

@@ -177,16 +177,23 @@ def test_text_report_explains_metadata_only_check(mock_provider, capsys):
     assert "No chat was generated" in output
 
 
-def test_default_chatgpt_requires_account_sign_in(capsys):
+def test_default_checker_uses_ollama_without_an_account(mock_provider, capsys):
+    mock_provider(lambda request: httpx.Response(200, json={"models": []}))
     status, report, output = run_json(capsys)
-    assert status == 2
-    assert report["provider"] == "chatgpt"
-    assert "Continue with ChatGPT" in report["error"]["message"]
+    assert status == 0
+    assert report["provider"] == "ollama"
     assert "access_token" not in output
 
 
-def test_chatgpt_cli_refuses_workspace_account_login(monkeypatch, capsys):
+def test_obsolete_workspace_login_setting_does_not_block_cli(monkeypatch, mock_provider, capsys):
     monkeypatch.setenv("JARVIS_REQUIRE_LOGIN", "1")
+    mock_provider(lambda request: httpx.Response(200, json={"models": []}))
     status, report, _ = run_json(capsys)
+    assert status == 0
+    assert report["provider"] == "ollama"
+
+
+def test_removed_chatgpt_cli_provider_is_rejected(capsys):
+    status, report, _ = run_json(capsys, "--provider", "chatgpt")
     assert status == 2
-    assert "signed-in JARVIS interface" in report["error"]["message"]
+    assert report["error"]["kind"] == "configuration"

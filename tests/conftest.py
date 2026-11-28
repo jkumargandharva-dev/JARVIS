@@ -16,22 +16,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 def clean_provider_environment(monkeypatch):
     """A developer's .env or shell credentials must not affect test requests."""
     prefixes = ("OLLAMA_", "GROQ_", "OPENROUTER_", "GEMINI_", "CUSTOM_", "OPENAI_")
-    exact = {"JARVIS_PROVIDER", "JARVIS_BASE_URL", "JARVIS_MODEL", "JARVIS_API_KEY", "JARVIS_REQUIRE_LOGIN"}
+    exact = {"JARVIS_PROVIDER", "JARVIS_BASE_URL", "JARVIS_MODEL", "JARVIS_API_KEY"}
     for name in list(os.environ):
         if name in exact or name.startswith(prefixes):
             monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)
-def isolated_chatgpt_storage(tmp_path, monkeypatch):
+def isolated_database(tmp_path, monkeypatch):
     import auth_db
-    import chatgpt_auth
 
     monkeypatch.setattr(auth_db, "DATABASE_PATH", tmp_path / "workspace.sqlite3")
-    monkeypatch.setattr(chatgpt_auth, "AUTH_DIRECTORY", tmp_path / "chatgpt-accounts")
-    monkeypatch.setattr(chatgpt_auth, "_metadata_cache", None)
-    monkeypatch.setattr(chatgpt_auth, "_jwks_cache", None)
-    monkeypatch.setattr(chatgpt_auth, "_pending", {})
 
 
 @pytest.fixture(autouse=True)
@@ -66,7 +61,6 @@ def application(tmp_path, monkeypatch):
 
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *args, **kwargs: False)
     monkeypatch.setenv("JARVIS_DATABASE", str(tmp_path / "import.sqlite3"))
-    monkeypatch.setenv("JARVIS_REQUIRE_LOGIN", "0")
     module = importlib.import_module("app")
     import auth_db
     import persistence_db
@@ -76,8 +70,6 @@ def application(tmp_path, monkeypatch):
     persistence_db.init_persistence_db()
     local_id = auth_db.ensure_local_user()
     monkeypatch.setitem(module.app.config, "TESTING", True)
-    monkeypatch.setitem(module.app.config, "SECRET_KEY", "test-session-secret-not-a-real-key")
-    monkeypatch.setitem(module.app.config, "JARVIS_REQUIRE_LOGIN", False)
     monkeypatch.setitem(module.app.config, "LOCAL_USER_ID", local_id)
     module._request_windows.clear()
     return module.app

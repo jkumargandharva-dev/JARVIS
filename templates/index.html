@@ -108,14 +108,13 @@
       <div class="dialog-header"><div class="dialog-symbol"><svg class="icon"><use href="#i-chip"/></svg></div><button class="icon-button" type="button" data-close aria-label="Close connections"><svg class="icon"><use href="#i-close"/></svg></button></div>
       <span class="section-eyebrow">MAKE A CONNECTION</span>
       <h2 id="connectionTitle">Choose your intelligence.</h2>
-      <p class="dialog-description">Use your ChatGPT plan, run a local model, or connect a cloud provider with your own API key.</p>
+      <p class="dialog-description">Run a local model with Ollama, or connect a cloud provider with your own API key.</p>
       <label class="field">
         <span>AI provider</span>
         <span class="select-wrap">
           <select id="providerSelect">
-            <option value="chatgpt">ChatGPT · use your plan</option>
-            <option value="openai">OpenAI API · API key</option>
             <option value="ollama">Ollama · on your computer</option>
+            <option value="openai">OpenAI API · API key</option>
             <option value="groq">Groq</option>
             <option value="openrouter">OpenRouter</option>
             <option value="gemini">Google Gemini</option>
@@ -124,48 +123,26 @@
           <svg class="icon chevron"><use href="#i-chevron"/></svg>
         </span>
       </label>
-      <section id="chatgptSection" class="chatgpt-connection" aria-labelledby="chatgptSectionTitle">
-        <h3 id="chatgptSectionTitle">Connect your ChatGPT account</h3>
-        <p>Sign in and review access in ChatGPT. No API key is needed for this connection.</p>
-        <button id="chatgptSignInButton" class="chatgpt-sign-in" type="button" data-oai-siwc-button>Continue with ChatGPT</button>
-        <div id="chatgptAccountControls" hidden>
-          <label class="field chatgpt-account-field">
-            <span>Active account</span>
-            <span class="select-wrap">
-              <select id="chatgptAccountSelect" aria-describedby="chatgptStatus"></select>
-              <svg class="icon chevron"><use href="#i-chevron"/></svg>
-            </span>
-          </label>
-          <div class="chatgpt-account-actions">
-            <button id="chatgptAddAccount" class="secondary-button" type="button">Add account</button>
-            <button id="chatgptReauthorize" class="secondary-button" type="button">Reauthorize</button>
-            <button id="chatgptSignOut" class="text-button" type="button">Sign out</button>
-          </div>
-        </div>
-        <p id="chatgptStatus" class="chatgpt-status" role="status">Sign in to choose the models available to your account.</p>
-        <p id="chatgptPlanNotice" class="chatgpt-plan-notice">Model access and usage follow the plan and permissions enabled for your ChatGPT account.</p>
-        <a class="chatgpt-usage-link" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage ChatGPT usage</a>
-      </section>
-      <label class="field" id="baseUrlField" hidden>
+      <label class="field" id="baseUrlField">
         <span>Server address</span>
-        <input id="baseUrlInput" type="url" required value="https://api.openai.com/v1" placeholder="http://localhost:11434" spellcheck="false" autocomplete="off" disabled>
+        <input id="baseUrlInput" type="url" required value="http://localhost:11434" placeholder="http://localhost:11434" spellcheck="false" autocomplete="off">
         <small id="serverHelp">JARVIS connects to the selected server from this computer.</small>
       </label>
-      <label class="field" id="apiKeyField" hidden>
+      <label class="field" id="apiKeyField">
         <span>API key <span class="field-optional">for cloud providers</span></span>
-        <input id="apiKeyInput" type="password" placeholder="Paste your provider’s API key" autocomplete="off" spellcheck="false" disabled>
-        <small id="keyHelp">Keys entered here stay in this tab’s memory and clear on reload. You can also configure a key in your local .env file.</small>
+        <input id="apiKeyInput" type="password" placeholder="Not needed for local Ollama" autocomplete="off" spellcheck="false" disabled>
+        <small id="keyHelp">Local Ollama runs on your computer and does not need an API key.</small>
       </label>
       <label class="field">
         <span>Model</span>
         <span class="model-field">
-          <input id="modelInput" list="modelList" placeholder="Sign in, then load available models" autocomplete="off" spellcheck="false">
+          <input id="modelInput" list="modelList" placeholder="Load models, or enter a model ID" autocomplete="off" spellcheck="false">
           <datalist id="modelList"></datalist>
           <button id="refreshModels" class="secondary-button" type="button"><svg class="icon"><use href="#i-refresh"/></svg><span>Load models</span></button>
         </span>
-        <small id="modelHelp">ChatGPT models are loaded from the active account after sign-in.</small>
+        <small id="modelHelp">Choose a chat model available to your provider or installed in Ollama.</small>
       </label>
-      <div id="connectionMessage" class="connection-message" role="status">Sign in with ChatGPT, or choose another provider.</div>
+      <div id="connectionMessage" class="connection-message" role="status">Choose Ollama or connect a provider with your API key.</div>
       <div class="dialog-footer"><button class="secondary-button" type="button" data-close>Cancel</button><button class="primary-button" type="submit"><svg class="icon"><use href="#i-check"/></svg>Save connection</button></div>
     </form>
   </dialog>

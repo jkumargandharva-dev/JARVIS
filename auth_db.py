@@ -1,3 +1,4 @@
+"""SQLite storage and stable local ownership, preserving legacy account rows."""
 from __future__ import annotations
 
 import os
@@ -5,9 +6,6 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
-
-from werkzeug.security import check_password_hash, generate_password_hash
-
 
 BASE_DIR = Path(__file__).resolve().parent
 DATABASE_PATH = Path(os.getenv("JARVIS_DATABASE", str(BASE_DIR / "jarvis.sqlite3")))
@@ -27,6 +25,8 @@ def get_db() -> Iterator[sqlite3.Connection]:
 
 
 def init_db() -> None:
+    # Keep the original schema so upgrading never deletes or reassigns history.
+    # These tables no longer enable registration or authentication routes.
     with get_db() as db:
         db.executescript(
             """
@@ -69,82 +69,3 @@ def ensure_local_user() -> int:
             "SELECT id FROM users WHERE email = ?", ("__jarvis_local__@localhost",)
         ).fetchone()
         return int(row["id"])
-
-
-def normalize_email(email: str) -> str:
-    return email.strip().lower()
-
-
-def find_user_by_id(user_id: int):
-    with get_db() as db:
-        return db.execute("SELECT * FROM users WHERE id = ? AND is_active = 1", (user_id,)).fetchone()
-
-
-def find_user_by_email(email: str):
-    with get_db() as db:
-        return db.execute("SELECT * FROM users WHERE email = ?", (normalize_email(email),)).fetchone()
-
-
-def find_oauth_user(provider: str, provider_subject: str):
-    with get_db() as db:
-        return db.execute(
-            """
-            SELECT users.* FROM users
-            JOIN oauth_accounts ON oauth_accounts.user_id = users.id
-            WHERE oauth_accounts.provider = ?
-              AND oauth_accounts.provider_subject = ?
-              AND users.is_active = 1
-            """,
-            (provider, provider_subject),
-        ).fetchone()
-
-
-def create_email_user(email: str, display_name: str, password: str):
-    normalized = normalize_email(email)
-    password_hash = generate_password_hash(password)
-    with get_db() as db:
-        cursor = db.execute(
-            """
-            INSERT INTO users (email, display_name, email_verified, password_hash)
-            VALUES (?, ?, 0, ?)
-            """,
-            (normalized, display_name.strip()[:120] or normalized.split("@")[0], password_hash),
-        )
-        return db.execute("SELECT * FROM users WHERE id = ?", (cursor.lastrowid,)).fetchone()
-
-
-def create_google_user(email: str, display_name: str, avatar_url: str | None, provider_subject: str):
-    normalized = normalize_email(email)
-    with get_db() as db:
-        cursor = db.execute(
-            """
-            INSERT INTO users (email, display_name, avatar_url, email_verified)
-            VALUES (?, ?, ?, 1)
-            """,
-            (normalized, display_name.strip()[:120] or normalized.split("@")[0], avatar_url),
-        )
-        user_id = cursor.lastrowid
-        db.execute(
-            """
-            INSERT INTO oauth_accounts (user_id, provider, provider_subject)
-            VALUES (?, 'google', ?)
-            """,
-            (user_id, provider_subject),
-        )
-        return db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-
-
-def link_google_account(user_id: int, provider_subject: str) -> None:
-    with get_db() as db:
-        db.execute(
-            """
-            INSERT OR IGNORE INTO oauth_accounts (user_id, provider, provider_subject)
-            VALUES (?, 'google', ?)
-            """,
-            (user_id, provider_subject),
-        )
-
-
-def verify_password(user, password: str) -> bool:
-    password_hash = user["password_hash"] if user else None
-    return bool(password_hash and check_password_hash(password_hash, password))

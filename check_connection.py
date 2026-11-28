@@ -2,8 +2,8 @@
 
 The default check only lists models. Use --chat explicitly to request a short
 generated reply. Exit codes: 0 success, 1 provider/runtime failure, 2 setup error,
-and 130 when interrupted. ChatGPT uses the account connected in the local UI;
-other provider keys come from the environment or this folder's .env.
+and 130 when interrupted. Provider keys come from the environment or this
+folder's .env. No account sign-in is required.
 """
 from __future__ import annotations
 
@@ -36,32 +36,31 @@ def _parser() -> argparse.ArgumentParser:
     parser = _ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--provider", choices=tuple(PROVIDERS), help="override the provider selected in .env")
     parser.add_argument("--model", help="model ID for an explicit --chat check; otherwise use the configured model")
-    parser.add_argument("--chat", action="store_true", help="make one short real request; uses the selected ChatGPT plan or provider's usage")
+    parser.add_argument("--chat", action="store_true", help="make one short real request; cloud providers may charge for usage")
     parser.add_argument("--json", action="store_true", help="print a concise shareable JSON report")
     return parser
 
 
-def _redact(value: Any, session_secrets: tuple[str, ...] = ()) -> Any:
+def _redact(value: Any) -> Any:
     """Sanitize every report string, including model IDs returned by a provider."""
     if isinstance(value, dict):
-        return {key: _redact(item, session_secrets) for key, item in value.items()}
+        return {key: _redact(item) for key, item in value.items()}
     if isinstance(value, list):
-        return [_redact(item, session_secrets) for item in value]
+        return [_redact(item) for item in value]
     if not isinstance(value, str):
         return value
     secret_values = {
         item.strip() for name, item in os.environ.items()
         if name.upper().endswith(("_API_KEY", "_TOKEN", "_SECRET", "_SECRET_KEY")) and item.strip()
     }
-    secret_values.update(secret for secret in session_secrets if secret)
     for secret in sorted(secret_values, key=len, reverse=True):
         value = value.replace(secret, "[redacted]")
     value = re.sub(r"\b(?:sk-|gsk_|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{25,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "[redacted]", value)
     return re.sub(r"[\x00-\x1f\x7f]", " ", value)
 
 
-def _print_report(report: dict[str, Any], as_json: bool, session_secrets: tuple[str, ...] = ()) -> None:
-    report = _redact(report, session_secrets)
+def _print_report(report: dict[str, Any], as_json: bool) -> None:
+    report = _redact(report)
     if as_json:
         print(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
         return
@@ -92,7 +91,6 @@ def main(argv: list[str] | None = None) -> int:
     as_json = "--json" in argv
     phase = "configuration"
     exit_code = 2
-    session_secrets: tuple[str, ...] = ()
     try:
         load_dotenv(ENV_PATH, override=False)
         args = _parser().parse_args(argv)
@@ -102,17 +100,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.model is not None:
             selected["model"] = args.model
         report["provider"] = selected["provider"]
-        trusted_token = None
-        if selected["provider"] == "chatgpt":
-            if os.getenv("JARVIS_REQUIRE_LOGIN", "0") == "1":
-                raise ProviderError("Use the signed-in JARVIS interface to check ChatGPT when workspace account login is enabled.", 401)
-            import auth_db
-            import chatgpt_auth
-            auth_db.init_db()
-            local_user = auth_db.ensure_local_user()
-            trusted_token = chatgpt_auth.get_access_token(local_user)
-            session_secrets = (trusted_token,)
-        config = resolve_provider(selected, require_model=args.chat, chatgpt_token=trusted_token)
+        config = resolve_provider(selected, require_model=args.chat)
         if config.model:
             report["model"] = config.model
         phase = "provider"
@@ -158,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
         exit_code = 1
     report["elapsed_seconds"] = round(time.perf_counter() - started, 3)
     report["exit_code"] = exit_code
-    _print_report(report, as_json, session_secrets)
+    _print_report(report, as_json)
     return exit_code
 
 
