@@ -58,6 +58,19 @@ def init_db() -> None:
         )
 
 
+def ensure_local_user() -> int:
+    """A stable local workspace keeps existing account histories untouched."""
+    with get_db() as db:
+        db.execute(
+            "INSERT OR IGNORE INTO users (email, display_name, email_verified) VALUES (?, ?, 0)",
+            ("__jarvis_local__@localhost", "You"),
+        )
+        row = db.execute(
+            "SELECT id FROM users WHERE email = ?", ("__jarvis_local__@localhost",)
+        ).fetchone()
+        return int(row["id"])
+
+
 def normalize_email(email: str) -> str:
     return email.strip().lower()
 

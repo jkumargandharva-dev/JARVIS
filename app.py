@@ -1,21 +1,24 @@
+"""JARVIS: a small local Flask app with interchangeable AI providers."""
 from __future__ import annotations
 
-import base64
-import binascii
+import json
 import os
+import secrets
+import threading
 import time
 from collections import defaultdict, deque
 from typing import Any
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request, session
-from google import genai
-from google.genai import types
+from flask import Flask, Response, jsonify, redirect, render_template, request, stream_with_context
 
-from auth_db import init_db
-from auth_routes import auth, login_required
+load_dotenv()
+
+from auth_db import ensure_local_user, init_db
+from auth_routes import auth, current_user, login_required
 from persistence_db import (
-    add_message,
+    add_exchange,
     create_conversation,
     delete_conversation,
     get_conversation,
@@ -24,162 +27,179 @@ from persistence_db import (
     init_persistence_db,
     list_conversations,
     save_settings,
-    set_conversation_pinned,
+    update_conversation,
+)
+from providers import (
+    PROVIDERS,
+    ProviderError,
+    default_base_url,
+    default_model,
+    default_provider,
+    list_models,
+    provider_catalog,
+    resolve_provider,
+    stream_chat,
 )
 
-
-load_dotenv()
-
-# Keep the frontend contract stable while allowing deployment-specific limits.
-MAX_REQUEST_BYTES = int(os.getenv("JARVIS_MAX_REQUEST_BYTES", str(10 * 1024 * 1024)))
-MAX_QUESTION_CHARS = int(os.getenv("JARVIS_MAX_QUESTION_CHARS", "12000"))
-MAX_HISTORY_MESSAGES = int(os.getenv("JARVIS_MAX_HISTORY_MESSAGES", "30"))
-MAX_HISTORY_MESSAGE_CHARS = int(os.getenv("JARVIS_MAX_HISTORY_MESSAGE_CHARS", "8000"))
-MAX_IMAGE_BYTES = int(os.getenv("JARVIS_MAX_IMAGE_BYTES", str(6 * 1024 * 1024)))
+MAX_REQUEST_BYTES = int(os.getenv("JARVIS_MAX_REQUEST_BYTES", str(2 * 1024 * 1024)))
+MAX_MESSAGE_CHARS = 50_000
+MAX_HISTORY_MESSAGES = 60
+MAX_CONTEXT_CHARS = 180_000
 RATE_LIMIT_REQUESTS = int(os.getenv("JARVIS_RATE_LIMIT_REQUESTS", "30"))
 RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("JARVIS_RATE_LIMIT_WINDOW_SECONDS", "60"))
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
-
 ALLOWED_RESPONSE_STYLES = {"balanced", "concise", "detailed", "professional"}
-ALLOWED_IMAGE_MIME_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
-app.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY")
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = os.getenv("FLASK_COOKIE_SECURE", "0") == "1"
-app.config["PERMANENT_SESSION_LIFETIME"] = 60 * 60 * 24 * 30
-
-if not app.config["SECRET_KEY"]:
-    app.logger.warning("FLASK_SECRET_KEY is not configured; authentication sessions will be unavailable.")
-
+app.config.update(
+    MAX_CONTENT_LENGTH=MAX_REQUEST_BYTES,
+    SECRET_KEY=os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.getenv("FLASK_COOKIE_SECURE", "0") == "1",
+    PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
+    JARVIS_REQUIRE_LOGIN=os.getenv("JARVIS_REQUIRE_LOGIN", "0") == "1",
+)
+allowed_hosts = [host.strip() for host in os.getenv("JARVIS_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",") if host.strip()]
+if "*" not in allowed_hosts:
+    app.config["TRUSTED_HOSTS"] = allowed_hosts
 app.register_blueprint(auth)
 init_db()
 init_persistence_db()
+app.config["LOCAL_USER_ID"] = ensure_local_user()
 
-# This is intentionally a small in-memory limiter for the local-first phase.
-# It prevents accidental request storms but is not a replacement for a shared
-# production rate limiter when accounts/cloud persistence are introduced.
 _request_windows: dict[str, deque[float]] = defaultdict(deque)
+_rate_lock = threading.Lock()
 
 
 def _json_error(message: str, status_code: int):
     return jsonify({"success": False, "error": message}), status_code
 
 
-def _client_ip() -> str:
-    # Do not trust forwarded headers in the local app unless a trusted proxy is
-    # explicitly configured later.
-    return request.remote_addr or "local"
+def _data() -> dict[str, Any]:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise ProviderError("Please send a valid JSON object.")
+    return data
+
+
+def _user_id() -> int:
+    return int(current_user()["id"])
 
 
 def _rate_limit_exceeded() -> bool:
     now = time.monotonic()
-    window = _request_windows[_client_ip()]
-    cutoff = now - RATE_LIMIT_WINDOW_SECONDS
+    with _rate_lock:
+        window = _request_windows[request.remote_addr or "local"]
+        while window and window[0] <= now - RATE_LIMIT_WINDOW_SECONDS:
+            window.popleft()
+        if len(window) >= RATE_LIMIT_REQUESTS:
+            return True
+        window.append(now)
+        return False
 
-    while window and window[0] <= cutoff:
-        window.popleft()
 
-    if len(window) >= RATE_LIMIT_REQUESTS:
-        return True
+def _require_text(value: Any, name: str, maximum: int, *, empty: bool = False) -> str:
+    if not isinstance(value, str) or len(value) > maximum or (not empty and not value.strip()):
+        raise ProviderError(f"{name} must be {'text' if empty else 'non-empty text'} of at most {maximum:,} characters.")
+    return value.strip()
 
-    window.append(now)
+
+def _chat_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    rows = data.get("messages")
+    if not isinstance(rows, list) or not rows or len(rows) > MAX_HISTORY_MESSAGES:
+        raise ProviderError(f"Send between 1 and {MAX_HISTORY_MESSAGES} chat messages.")
+    cleaned: list[dict[str, str]] = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("role"), str) or row["role"] not in {"user", "assistant"}:
+            raise ProviderError("Chat messages must use the user or assistant role.")
+        limit = 120_000 if row["role"] == "assistant" else MAX_MESSAGE_CHARS
+        content = _require_text(row.get("content"), "Message", limit)
+        cleaned.append({"role": row["role"], "content": content})
+    if cleaned[-1]["role"] != "user":
+        raise ProviderError("The last message must be your question.")
+    if sum(len(row["content"]) for row in cleaned) > MAX_CONTEXT_CHARS:
+        raise ProviderError("This conversation is too long for one request. Start a new chat or use a shorter text attachment.")
+    style = data.get("responseStyle", "balanced")
+    if not isinstance(style, str) or style not in ALLOWED_RESPONSE_STYLES:
+        raise ProviderError("Choose a supported response style.")
+    custom_prompt = _require_text(data.get("systemPrompt", ""), "Custom instructions", 6000, empty=True)
+    system = (
+        "You are JARVIS, a helpful personal AI assistant. Be accurate and clear about uncertainty. "
+        "Answer questions, explain ideas, and help with writing and code. You do not have browser, "
+        "file-system, or computer-control tools in this chat; never claim to have executed an action. "
+    )
+    system += {
+        "balanced": "Use a clear, balanced amount of detail.",
+        "concise": "Keep answers brief and direct.",
+        "detailed": "Give thorough explanations with useful examples.",
+        "professional": "Use a professional, composed tone.",
+    }[style]
+    if custom_prompt:
+        system += "\nUser preferences:\n" + custom_prompt
+    return [{"role": "system", "content": system}, *cleaned]
+
+
+def _secret_key(name: str) -> bool:
+    normalised = "".join(c for c in name.lower() if c.isalnum())
+    return normalised in {"apikey", "secret", "password", "accesstoken", "refreshtoken", "authorization", "token"} or normalised.endswith("apikey")
+
+
+def _has_secrets(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_secret_key(str(key)) or _has_secrets(item) for key, item in value.items())
+    if isinstance(value, list):
+        return any(_has_secrets(item) for item in value)
     return False
 
 
-def _clean_text(value: Any, max_chars: int) -> str:
-    if not isinstance(value, str):
-        return ""
-    return value.strip()[:max_chars]
+def _without_secrets(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _without_secrets(item) for key, item in value.items() if not _secret_key(str(key))}
+    if isinstance(value, list):
+        return [_without_secrets(item) for item in value]
+    return value
 
 
-def _normalise_history(raw_history: Any) -> list[dict[str, str]]:
-    if not isinstance(raw_history, list):
-        return []
-
-    cleaned: list[dict[str, str]] = []
-    for item in raw_history[-MAX_HISTORY_MESSAGES:]:
-        if not isinstance(item, dict):
-            continue
-        role = item.get("role")
-        text = _clean_text(item.get("text"), MAX_HISTORY_MESSAGE_CHARS)
-        if role in {"user", "assistant"} and text:
-            cleaned.append({"role": role, "text": text})
-    return cleaned
-
-
-def _decode_image(data_url: Any) -> tuple[bytes, str] | None:
-    if not isinstance(data_url, str) or not data_url:
+@app.before_request
+def require_same_origin():
+    if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
         return None
-
-    try:
-        header, encoded = data_url.split(",", 1)
-        if not header.startswith("data:") or ";base64" not in header:
-            raise ValueError("Invalid image data URL")
-
-        mime_type = header[5:].split(";", 1)[0].lower()
-        if mime_type not in ALLOWED_IMAGE_MIME_TYPES:
-            raise ValueError("Unsupported image type")
-
-        image_bytes = base64.b64decode(encoded, validate=True)
-        if not image_bytes or len(image_bytes) > MAX_IMAGE_BYTES:
-            raise ValueError("Image is empty or too large")
-        return image_bytes, mime_type
-    except (ValueError, UnicodeError, binascii.Error):
-        return None
+    origin = request.headers.get("Origin")
+    if origin:
+        try:
+            parsed = urlsplit(origin)
+            same_origin = parsed.scheme == request.scheme and parsed.netloc.lower() == request.host.lower()
+        except ValueError:
+            same_origin = False
+        if not same_origin:
+            return _json_error("This request must come from your JARVIS window.", 403)
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        return _json_error("This request must come from your JARVIS window.", 403)
+    return None
 
 
-def _build_system_instruction(response_style: str, confirm_actions: bool) -> str:
-    instruction = (
-        "You are JARVIS, a helpful, highly intelligent AI assistant. "
-        "Be accurate, transparent about uncertainty, and do not claim to have "
-        "performed actions you cannot actually perform. "
-    )
-
-    style_instructions = {
-        "concise": "Provide brief, direct answers with no unnecessary filler. ",
-        "detailed": "Provide comprehensive explanations with useful structure and examples. ",
-        "professional": "Maintain a formal, professional, and corporate tone. ",
-        "balanced": "Balance clarity, useful detail, and brevity. ",
-    }
-    instruction += style_instructions[response_style]
-
-    if confirm_actions:
-        instruction += (
-            "For any request to perform a consequential system action, ask for "
-            "explicit confirmation before proceeding. "
-        )
-    else:
-        instruction += (
-            "Explain what would be required for consequential system actions; "
-            "never imply that an action was executed when no tool is available. "
-        )
-
-    return instruction
+@app.after_request
+def response_headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if request.path.startswith("/api/") or request.path == "/ask":
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
-def _build_prompt(question: str, history: list[dict[str, str]], system_instruction: str) -> str:
-    parts = [f"System Context: {system_instruction}"]
-    for message in history:
-        speaker = "User" if message["role"] == "user" else "JARVIS"
-        parts.append(f"{speaker}: {message['text']}")
-    if question:
-        parts.append(f"User: {question}")
-    else:
-        parts.append("User: [Attached an image]")
-    return "\n\n".join(parts)
+@app.errorhandler(ProviderError)
+def provider_error(error: ProviderError):
+    return _json_error(error.message, error.status_code)
 
 
 @app.errorhandler(413)
 def request_too_large(_error):
-    return _json_error("This request is too large. Please use a smaller prompt or attachment.", 413)
+    return _json_error("This request is too large. Use a shorter message or smaller text attachment.", 413)
 
 
 @app.errorhandler(400)
 def malformed_request(_error):
-    return _json_error("The request format is invalid.", 400)
+    return _json_error("The request format or hostname is invalid.", 400)
 
 
 @app.route("/")
@@ -191,28 +211,79 @@ def home():
 @app.route("/settings")
 @login_required
 def settings():
-    return render_template("settings.html")
+    return redirect("/?settings=1")
 
 
-@app.route("/health", methods=["GET"])
+@app.route("/health")
 def health():
-    return jsonify({"ok": True, "configured": bool(os.getenv("GEMINI_API_KEY"))})
+    return jsonify({"ok": True, "version": "2.0", "provider": default_provider()})
+
+
+@app.route("/api/config")
+@login_required
+def config_api():
+    provider = default_provider()
+    catalog = provider_catalog()
+    selected = next(item for item in catalog if item["id"] == provider)
+    return jsonify({
+        "success": True,
+        "provider": provider,
+        "baseUrl": default_base_url(provider),
+        "model": default_model(provider),
+        "hasKey": selected["hasKey"],
+        "providers": catalog,
+        "appVersion": "2.0",
+        "loginRequired": app.config["JARVIS_REQUIRE_LOGIN"],
+        "displayName": current_user()["display_name"],
+    })
+
+
+@app.route("/api/models", methods=["POST"])
+@login_required
+def models_api():
+    if _rate_limit_exceeded():
+        return _json_error("Too many connection requests. Please wait a moment and try again.", 429)
+    config = resolve_provider(_data(), require_model=False)
+    return jsonify({"success": True, "models": list_models(config)})
+
+
+@app.route("/api/chat", methods=["POST"])
+@login_required
+def chat_api():
+    data = _data()
+    config = resolve_provider(data)
+    messages = _chat_messages(data)
+    if _rate_limit_exceeded():
+        return _json_error("Too many requests. Please wait a moment and try again.", 429)
+
+    @stream_with_context
+    def generate():
+        try:
+            for event in stream_chat(config, messages):
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+        except ProviderError as error:
+            yield json.dumps({"type": "error", "message": error.message, "status": error.status_code}) + "\n"
+        except GeneratorExit:
+            raise
+        except Exception as error:
+            # Never log provider request data, credentials, or upstream bodies.
+            app.logger.warning("Chat stream failed (%s)", type(error).__name__)
+            yield json.dumps({"type": "error", "message": "The reply could not be completed. Please try again."}) + "\n"
+
+    return Response(generate(), mimetype="application/x-ndjson", headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
 
 
 @app.route("/api/conversations", methods=["GET", "POST"])
 @login_required
 def conversations_api():
-    user_id = int(session["user_id"])
+    user_id = _user_id()
     if request.method == "GET":
-        rows = list_conversations(user_id)
-        return jsonify({
-            "success": True,
-            "conversations": [dict(row) for row in rows],
-        })
-
-    data = request.get_json(silent=True) or {}
-    title = _clean_text(data.get("title"), 160) or "New Chat"
-    temporary = bool(data.get("temporary", False))
+        return jsonify({"success": True, "conversations": [dict(row) for row in list_conversations(user_id)]})
+    data = _data()
+    title = _require_text(data.get("title", "New chat"), "Chat title", 160)
+    temporary = data.get("temporary", False)
+    if not isinstance(temporary, bool):
+        return _json_error("Temporary must be true or false.", 400)
     conversation_id = create_conversation(user_id, title, temporary=temporary)
     return jsonify({"success": True, "conversationId": conversation_id}), 201
 
@@ -220,64 +291,89 @@ def conversations_api():
 @app.route("/api/conversations/<int:conversation_id>", methods=["GET", "PATCH", "DELETE"])
 @login_required
 def conversation_api(conversation_id: int):
-    user_id = int(session["user_id"])
-    if request.method == "PATCH":
-        data = request.get_json(silent=True) or {}
-        if not isinstance(data.get("pinned"), bool):
-            return _json_error("The pinned value must be true or false.", 400)
-        if not set_conversation_pinned(user_id, conversation_id, data["pinned"]):
-            return _json_error("Conversation not found.", 404)
-        return jsonify({"success": True, "pinned": data["pinned"]})
-
+    user_id = _user_id()
     if request.method == "DELETE":
         if not delete_conversation(user_id, conversation_id):
             return _json_error("Conversation not found.", 404)
         return jsonify({"success": True})
-
+    if request.method == "PATCH":
+        data = _data()
+        title = None
+        pinned = None
+        if "title" in data:
+            title = _require_text(data["title"], "Chat title", 160)
+        if "pinned" in data:
+            if not isinstance(data["pinned"], bool):
+                return _json_error("Pinned must be true or false.", 400)
+            pinned = data["pinned"]
+        if title is None and pinned is None:
+            return _json_error("Provide a title or a pinned value.", 400)
+        if not update_conversation(user_id, conversation_id, title=title, pinned=pinned):
+            return _json_error("Conversation not found.", 404)
+        return jsonify({"success": True})
     result = get_conversation(user_id, conversation_id)
     if result is None:
         return _json_error("Conversation not found.", 404)
     conversation, messages = result
-    return jsonify({
-        "success": True,
-        "conversation": dict(conversation),
-        "messages": [dict(message) for message in messages],
-    })
+    return jsonify({"success": True, "conversation": dict(conversation), "messages": [dict(message) for message in messages]})
+
+
+@app.route("/api/conversations/<int:conversation_id>/messages", methods=["POST"])
+@login_required
+def conversation_messages_api(conversation_id: int):
+    data = _data()
+    rows = data.get("messages")
+    if not isinstance(rows, list) or len(rows) != 2 or any(not isinstance(row, dict) for row in rows):
+        return _json_error("Provide one user message followed by one assistant reply.", 400)
+    if rows[0].get("role") != "user" or rows[1].get("role") != "assistant":
+        return _json_error("Provide one user message followed by one assistant reply.", 400)
+    question = _require_text(rows[0].get("content"), "Question", MAX_MESSAGE_CHARS)
+    reply = _require_text(rows[1].get("content"), "Reply", 120_000)
+    if not add_exchange(_user_id(), conversation_id, question, reply):
+        return _json_error("Conversation not found or temporary chat cannot be saved.", 404)
+    return jsonify({"success": True}), 201
 
 
 @app.route("/api/settings", methods=["GET", "PUT"])
 @login_required
 def settings_api():
-    user_id = int(session["user_id"])
     if request.method == "GET":
-        return jsonify({"success": True, "settings": get_settings(user_id)})
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return _json_error("Settings must be a JSON object.", 400)
-    save_settings(user_id, data)
-    return jsonify({"success": True, "settings": get_settings(user_id)})
+        return jsonify({"success": True, "settings": _without_secrets(get_settings(_user_id()))})
+    data = _data()
+    if _has_secrets(data):
+        return _json_error("API keys and credentials cannot be saved in settings. Keep them in memory or your local .env file.", 400)
+    try:
+        payload_size = len(json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    except (ValueError, TypeError, RecursionError):
+        return _json_error("Settings must contain valid, finite JSON values.", 400)
+    if payload_size > 65_536:
+        return _json_error("Settings are too large. Keep wallpaper image files in your browser's local storage.", 413)
+    save_settings(_user_id(), data)
+    return jsonify({"success": True, "settings": data})
 
 
 @app.route("/api/import-local-history", methods=["POST"])
 @login_required
 def import_local_history_api():
-    user_id = int(session["user_id"])
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict) or not isinstance(data.get("conversations"), list):
-        return _json_error("A conversations list is required.", 400)
-
+    data = _data()
+    rows = data.get("conversations")
+    if not isinstance(rows, list) or len(rows) > 50:
+        return _json_error("Provide a list of at most 50 conversations.", 400)
     imported_ids = []
-    for item in data["conversations"][:50]:
-        if not isinstance(item, dict):
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("messages"), list):
             continue
-        messages = item.get("messages", [])
-        if not isinstance(messages, list):
-            continue
-        conversation_id = import_conversation(
-            user_id,
-            _clean_text(item.get("title"), 160) or "Imported Chat",
-            messages,
-        )
+        title = row.get("title", "Imported chat")
+        if not isinstance(title, str):
+            title = "Imported chat"
+        messages = []
+        for message in row["messages"][:100]:
+            if not isinstance(message, dict) or not isinstance(message.get("role"), str) or message["role"] not in {"user", "assistant"}:
+                continue
+            text = message.get("text", message.get("content", ""))
+            if isinstance(text, str) and text.strip():
+                messages.append({"role": message["role"], "text": text[:30_000]})
+        conversation_id = import_conversation(_user_id(), title[:160], messages)
         if conversation_id is not None:
             imported_ids.append(conversation_id)
     return jsonify({"success": True, "imported": len(imported_ids), "conversationIds": imported_ids})
@@ -285,81 +381,40 @@ def import_local_history_api():
 
 @app.route("/ask", methods=["POST"])
 @login_required
-def ask():
+def ask_compatibility():
+    """Legacy non-streaming endpoint, now routed through the selected provider."""
+    data = _data()
+    if data.get("attachment"):
+        return _json_error("This release supports text attachments. Paste the text into the new chat interface.", 400)
+    question = _require_text(data.get("question"), "Question", MAX_MESSAGE_CHARS)
+    history = data.get("history", [])
+    messages = []
+    if isinstance(history, list):
+        for item in history[-(MAX_HISTORY_MESSAGES - 1):]:
+            if isinstance(item, dict) and isinstance(item.get("role"), str) and item["role"] in {"user", "assistant"}:
+                text = item.get("text", item.get("content", ""))
+                if isinstance(text, str) and text.strip():
+                    messages.append({"role": item["role"], "content": text})
+    messages.append({"role": "user", "content": question})
+    data["messages"] = messages
+    config = resolve_provider(data)
+    normalised = _chat_messages(data)
     if _rate_limit_exceeded():
         return _json_error("Too many requests. Please wait a moment and try again.", 429)
-
-    if not os.getenv("GEMINI_API_KEY"):
-        return _json_error("JARVIS is not configured with an AI provider key.", 503)
-
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return _json_error("Please send a valid JSON request.", 400)
-
-    question = _clean_text(data.get("question"), MAX_QUESTION_CHARS)
-    attachment_data = data.get("attachment")
-    history = _normalise_history(data.get("history", []))
-    response_style = data.get("responseStyle", "balanced")
-    if response_style not in ALLOWED_RESPONSE_STYLES:
-        response_style = "balanced"
-    confirm_actions = data.get("confirmActions", True)
-    if not isinstance(confirm_actions, bool):
-        confirm_actions = True
+    pieces = [event["content"] for event in stream_chat(config, normalised) if event["type"] == "token"]
+    answer = "".join(pieces)
     conversation_id = data.get("conversationId")
-    if not isinstance(conversation_id, int) or conversation_id <= 0:
-        conversation_id = None
-    save_history = data.get("saveHistory", False) is True
-
-    image = _decode_image(attachment_data) if attachment_data else None
-    if attachment_data and image is None:
-        return _json_error("That image is invalid, unsupported, or too large.", 400)
-
-    if not question and image is None:
-        return _json_error("Please enter a question or attach a supported image.", 400)
-
-    system_instruction = _build_system_instruction(response_style, confirm_actions)
-    contents_to_send: list[Any] = [
-        _build_prompt(question, history, system_instruction)
-    ]
-    if image is not None:
-        image_bytes, mime_type = image
-        contents_to_send.append(
-            types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
-        )
-
-    try:
-        client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=contents_to_send,
-        )
-        answer = _clean_text(getattr(response, "text", ""), 30000)
-        if not answer:
-            return _json_error("JARVIS returned an empty response. Please try again.", 502)
-
-        if save_history and conversation_id is not None:
-            user_id = int(session["user_id"])
-            user_text = question or "[Attached an image]"
-            add_message(user_id, conversation_id, "user", user_text)
-            add_message(user_id, conversation_id, "assistant", answer)
-
-        return jsonify({"success": True, "response": answer})
-    except Exception as error:  # Provider-specific exceptions vary by SDK version.
-        error_text = str(error).upper()
-        if "429" in error_text or "RESOURCE_EXHAUSTED" in error_text:
-            return _json_error("The AI provider quota is temporarily unavailable.", 429)
-        if "API KEY" in error_text or "PERMISSION_DENIED" in error_text or "UNAUTHENTICATED" in error_text:
-            return _json_error("The AI provider configuration is invalid.", 503)
-        app.logger.exception("AI request failed: %s", type(error).__name__)
-        return _json_error("JARVIS could not process the request right now.", 502)
+    if data.get("saveHistory") is True and isinstance(conversation_id, int) and not isinstance(conversation_id, bool):
+        if not add_exchange(_user_id(), conversation_id, question, answer):
+            return _json_error("Conversation not found. Your response could not be saved.", 404)
+    return jsonify({"success": True, "response": answer})
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
     app.run(
-        host="0.0.0.0",
-        port=port,
+        host=os.getenv("JARVIS_HOST", "127.0.0.1"),
+        port=int(os.getenv("PORT", "5000")),
         debug=False,
         threaded=True,
-        use_reloader=False
+        use_reloader=False,
     )

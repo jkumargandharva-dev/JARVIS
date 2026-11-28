@@ -1,346 +1,156 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>JARVIS - Personal AI Assistant</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07121e">
+  <meta name="description" content="JARVIS is your personal AI workspace. Connect a local or cloud model, personalize your space, and make room for your next idea.">
+  <title>JARVIS · Your personal AI workspace</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/script.js" defer></script>
 </head>
-<body>
+<body data-wallpaper="aurora" data-accent="cyan">
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 0 1-8 8H4l1.6-4A8 8 0 1 1 20 11.5Z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.6 15.6 4.1 4.1"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3Z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.4"/><rect x="14" y="4" width="6" height="6" rx="1.4"/><rect x="4" y="14" width="6" height="6" rx="1.4"/><rect x="14" y="14" width="6" height="6" rx="1.4"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.3"/><path d="m3 17 5-5 4 4 4-6 5 7"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M5 4v5m0 4v7M12 4v10m0 4v2M19 4v2m0 4v10M2 9h6m1 9h6m1-12h6"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1v15Z"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l5-1 12-12a2 2 0 0 0-5-5L4 15l-1 6Z"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6m-5 3h4M8 15a7 7 0 1 1 8 0v2H8v-2Z"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m8 12 7-7a4 4 0 0 1 6 6L10 22a6 6 0 0 1-8-8L13 3m-7 13 9-9a1.4 1.4 0 0 1 2 2l-9 9" transform="translate(1 -1) scale(.9)"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-4 0h8"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m21 3-7 18-3.5-7.5L3 10l18-7Z"/><path d="m10.5 13.5 5-5"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5M4 16a8 8 0 0 0 14 3l3-3m0 5v-5h-5"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="m14 3 7 7-4 1-4 6-6-6 6-4 1-4ZM3 21l6-6"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="m11 4-6 5H2v6h3l6 5V4Zm4 4a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+  </defs></svg>
+  <div id="wallpaperLayer" class="wallpaper-layer" aria-hidden="true"></div>
+  <div id="wallpaperShade" class="wallpaper-shade" aria-hidden="true"></div>
+  <div class="app-shell">
+    <button id="sidebarBackdrop" class="sidebar-backdrop" aria-label="Close sidebar" tabindex="-1"></button>
+    <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
+      <a class="brand" href="/" aria-label="JARVIS home">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36"><path d="m18 3 3.7 11.3L33 18l-11.3 3.7L18 33l-3.7-11.3L3 18l11.3-3.7L18 3Z"/><path d="m18 10 2 6 6 2-6 2-2 6-2-6-6-2 6-2 2-6Z"/></svg></span>
+        <span class="brand-wordmark">JARVIS<span>YOUR PERSONAL AI</span></span>
+      </a>
+      <button class="new-chat-button" data-action="new-chat"><svg class="icon"><use href="#i-plus"/></svg><span>New conversation</span><kbd>Ctrl N</kbd></button>
+      <nav class="main-navigation" aria-label="Tools">
+        <button class="nav-button selected" data-action="new-chat"><svg class="icon"><use href="#i-chat"/></svg>My workspace<span class="nav-active-mark"></span></button>
+        <button class="nav-button" data-action="open-library"><svg class="icon"><use href="#i-grid"/></svg>Prompt library<span class="subtle-tag">Explore</span></button>
+      </nav>
+      <div class="history-heading"><span>CONVERSATIONS</span><button class="icon-button small" data-action="new-chat" aria-label="Start a new conversation"><svg class="icon"><use href="#i-plus"/></svg></button></div>
+      <label class="history-search"><svg class="icon"><use href="#i-search"/></svg><input id="historySearch" type="search" placeholder="Find a conversation" aria-label="Search conversations" autocomplete="off"></label>
+      <div id="historyList" class="history-list">
+        <div id="emptyHistory" class="empty-history"><span class="empty-history-art"><svg class="icon"><use href="#i-chat"/></svg></span><p>A fresh start.</p><span>Your saved conversations<br>will feel at home here.</span></div>
+      </div>
+      <div class="sidebar-bottom">
+        <button class="workspace-card" data-action="open-appearance"><span class="workspace-card-art" aria-hidden="true"></span><span><strong>A space that feels like you</strong><small>Make it yours</small></span><svg class="icon"><use href="#i-sliders"/></svg></button>
+        <button class="nav-button mobile-export" data-action="export-chat"><svg class="icon"><use href="#i-download"/></svg>Export conversation</button><button class="nav-button" data-action="open-connections"><svg class="icon"><use href="#i-chip"/></svg>Connections<kbd>Ctrl K</kbd></button>
+        <div class="profile-row"><span class="profile-avatar" aria-hidden="true">J</span><span><strong>Personal workspace</strong><small>Local app · JARVIS 2.0</small></span><button class="icon-button" data-action="open-appearance" aria-label="Customize workspace"><svg class="icon"><use href="#i-sliders"/></svg></button></div>
+      </div>
+    </aside>
 
-    <div class="app-container">
+    <main class="workspace-main">
+      <header class="workspace-header">
+        <div class="workspace-heading"><button class="icon-button mobile-menu" data-action="toggle-sidebar" aria-label="Open sidebar" aria-controls="sidebar"><svg class="icon"><use href="#i-menu"/></svg></button><div><span class="workspace-eyebrow">YOUR WORKSPACE</span><h1 id="chatTitle">A new conversation</h1></div><span id="temporaryBadge" class="temporary-badge" hidden>Temporary</span></div>
+        <div class="local-time" aria-label="Local date and time"><time id="localClock"></time><span id="localDate"></span></div><div class="header-actions"><button id="providerButton" class="provider-button" data-action="open-connections"><svg class="icon"><use href="#i-chip"/></svg><span id="providerLabel">Choose a model</span><svg class="icon chevron"><use href="#i-chevron"/></svg></button><button class="icon-button header-customize" data-action="open-appearance" aria-label="Change wallpaper and appearance" title="Customize your workspace"><svg class="icon"><use href="#i-image"/></svg></button><button class="icon-button" data-action="export-chat" aria-label="Export conversation" title="Export conversation"><svg class="icon"><use href="#i-download"/></svg></button></div>
+      </header>
 
-        <!-- =========================================================
-           SIDEBAR
-        ========================================================= -->
-        <aside class="sidebar">
-            
-            <div class="sidebar-brand">
-                <div class="sidebar-logo">🌐</div>
-                <div>
-                    <h2>JARVIS</h2>
-                    <span>AI Assistant</span>
-                </div>
-            </div>
+      <div id="chatViewport" class="chat-viewport">
+        <section id="welcomeView" class="welcome-view" aria-labelledby="welcomeTitle">
+          <div class="welcome-emblem" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orb"><svg viewBox="0 0 64 64"><path d="m32 5 6.7 20.3L59 32l-20.3 6.7L32 59l-6.7-20.3L5 32l20.3-6.7L32 5Z"/><path d="m32 19 3.2 9.8L45 32l-9.8 3.2L32 45l-3.2-9.8L19 32l9.8-3.2L32 19Z"/></svg></div><span class="orbit-star"></span></div>
+          <div class="welcome-kicker"><span></span> YOUR SPACE. YOUR ASSISTANT.</div>
+          <h2 id="welcomeTitle">A space for your<br><span>next big idea.</span></h2>
+          <p class="welcome-description">Think out loud. Learn something new.<br class="mobile-break"> Make it yours.</p>
+          <div class="starter-grid">
+            <button class="starter-card" data-persona="tutor" data-prompt="Help me understand a difficult concept. Ask me what topic I am learning, then explain it step by step with an example."><span class="starter-icon blue"><svg class="icon"><use href="#i-book"/></svg></span><strong>Learn something</strong><span>Make the complicated click</span></button>
+            <button class="starter-card" data-persona="coder" data-prompt="Help me debug my code. Ask me for the code and the error, then explain the fix clearly."><span class="starter-icon mint"><svg class="icon"><use href="#i-code"/></svg></span><strong>Build with code</strong><span>From stuck to sorted</span></button>
+            <button class="starter-card" data-persona="general" data-prompt="Help me develop a small project idea. Ask about my interests and skills, then suggest a realistic first version."><span class="starter-icon amber"><svg class="icon"><use href="#i-bulb"/></svg></span><strong>Explore an idea</strong><span>Give a little thought some room</span></button>
+            <button class="starter-card" data-persona="writer" data-prompt="Help me improve a piece of writing. Ask me for the text and who it is for, then make it clearer while keeping my meaning."><span class="starter-icon purple"><svg class="icon"><use href="#i-pen"/></svg></span><strong>Find the words</strong><span>Say it a little more clearly</span></button>
+          </div>
+        </section>
+        <section id="messages" class="messages" aria-label="Conversation" aria-live="polite" aria-relevant="additions" hidden></section>
+      </div>
 
-            <!-- New Chat Button -->
-            <button id="newChatButton" class="sidebar-new-chat" type="button">
-                <span class="plus-icon" aria-hidden="true">+</span>
-                New Chat
-            </button>
+      <div class="composer-area">
+        <div class="composer-topline"><span class="connection-status"><span class="connection-indicator" aria-hidden="true"></span><span id="connectionState">Not connected</span></span><button id="temporaryButton" class="text-button temporary-toggle" data-action="toggle-temporary" aria-pressed="false" title="Temporary chats are not saved"><svg class="icon"><use href="#i-eye"/></svg>Temporary chat</button></div>
+        <form id="composerForm" class="composer" autocomplete="off">
+          <div id="attachmentChip" class="attachment-chip" hidden></div>
+          <label class="sr-only" for="promptInput">Message JARVIS</label><textarea id="promptInput" rows="2" maxlength="12000" placeholder="Ask, imagine, or just start a conversation…"></textarea>
+          <div class="composer-controls"><div class="composer-tools"><button class="icon-button" type="button" data-action="attach-file" aria-label="Attach a text or code file" title="Attach text or code"><svg class="icon"><use href="#i-paperclip"/></svg></button><input id="attachmentInput" type="file" accept=".txt,.md,.csv,.json,.py,.js,.html,.css" hidden><span class="control-divider"></span><label class="compact-select persona-select"><svg class="icon"><use href="#i-spark"/></svg><span class="sr-only">Assistant persona</span><select id="personaSelect"><option value="general">Everyday</option><option value="tutor">Study buddy</option><option value="coder">Coding partner</option><option value="writer">Writing partner</option></select><svg class="icon chevron"><use href="#i-chevron"/></svg></label><label class="compact-select style-select"><span class="sr-only">Response style</span><select id="responseStyleSelect"><option value="balanced">Balanced</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select><svg class="icon chevron"><use href="#i-chevron"/></svg></label></div><div class="composer-send-tools"><button id="micButton" class="icon-button voice-button" type="button" data-action="voice-input" aria-label="Dictate a message" title="Voice input, where supported"><svg class="icon"><use href="#i-mic"/></svg></button><button id="stopButton" class="send-button stop-button" type="button" data-action="stop-response" aria-label="Stop receiving response" title="Stop response" hidden><svg class="icon"><use href="#i-stop"/></svg></button><button id="sendButton" class="send-button" type="submit" aria-label="Send message" title="Send message"><svg class="icon"><use href="#i-send"/></svg></button></div></div>
+        </form>
+        <div class="composer-footer"><span id="composerHint">Enter to send <span class="footer-separator">·</span> Shift + Enter for a new line</span><span id="activeModelLabel">Your model. Your choice.</span></div>
+      </div>
+    </main>
+  </div>
 
-            <!-- Temporary Chat Toggle Button -->
-            <button id="tempChatToggle" class="sidebar-new-chat" type="button" style="margin-top: -10px; background: #1a1622; border-color: #382626; color: #ff9b9b;">
-                <span class="plus-icon" aria-hidden="true">👻</span>
-                Temp Chat: OFF
-            </button>
+  <dialog id="connectionDialog" class="dialog connection-dialog" aria-modal="true" aria-labelledby="connectionTitle">
+    <form id="connectionForm">
+      <div class="dialog-header"><div class="dialog-symbol"><svg class="icon"><use href="#i-chip"/></svg></div><button class="icon-button" type="button" data-close aria-label="Close connections"><svg class="icon"><use href="#i-close"/></svg></button></div>
+      <span class="section-eyebrow">MAKE A CONNECTION</span><h2 id="connectionTitle">Choose your intelligence.</h2><p class="dialog-description">Run a model on your computer, or connect your preferred cloud provider.</p>
+      <label class="field"><span>AI provider</span><span class="select-wrap"><select id="providerSelect"><option value="ollama">Ollama · on your computer</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option><option value="custom">Custom · OpenAI-compatible</option></select><svg class="icon chevron"><use href="#i-chevron"/></svg></span></label>
+      <label class="field"><span>Server address</span><input id="baseUrlInput" type="url" required placeholder="http://localhost:11434" spellcheck="false" autocomplete="off"><small id="serverHelp">JARVIS connects to the selected server from this computer.</small></label>
+      <label class="field" id="apiKeyField"><span>API key <span class="field-optional">for cloud providers</span></span><input id="apiKeyInput" type="password" placeholder="No key needed for local Ollama" autocomplete="off" spellcheck="false"><small id="keyHelp">Keys entered here stay in this tab’s memory and clear on reload. You can also configure a key in your local .env file.</small></label>
+      <label class="field"><span>Model</span><span class="model-field"><input id="modelInput" list="modelList" placeholder="Load models, or enter a model ID" autocomplete="off" spellcheck="false"><datalist id="modelList"></datalist><button id="refreshModels" class="secondary-button" type="button"><svg class="icon"><use href="#i-refresh"/></svg><span>Load models</span></button></span><small>Choose a chat model available to your provider or installed in Ollama.</small></label>
+      <div id="connectionMessage" class="connection-message" role="status">Start Ollama locally or add the API key for your selected provider.</div>
+      <div class="dialog-footer"><button class="secondary-button" type="button" data-close>Cancel</button><button class="primary-button" type="submit"><svg class="icon"><use href="#i-check"/></svg>Save connection</button></div>
+    </form>
+  </dialog>
 
-            <!-- Sidebar Navigation Links -->
-            <nav class="sidebar-navigation">
-                <button class="sidebar-item active" type="button">
-                    <span>💬</span> Chat
-                </button>
-                <button class="sidebar-item" type="button">
-                    <span>🧠</span> Explore AI
-                </button>
-                <button class="sidebar-item" type="button">
-                    <span>⏱️</span> History
-                </button>
-            </nav>
-
-            <!-- History Section -->
-            <div class="history-section">
-                <div class="history-title">Recent Chats</div>
-                <div class="history-list">
-                    <!-- Dynamically populated by script.js -->
-                </div>
-            </div>
-
-            <!-- Sidebar Bottom / Account, Settings & Status -->
-            <div class="sidebar-bottom">
-                {% if current_user %}
-                <div class="sidebar-item" style="cursor: default; opacity: 0.9;">
-                    <span>👤</span> {{ current_user['display_name'] }}
-                </div>
-                {% endif %}
-                <button id="settingsButton" class="sidebar-item" type="button">
-                    <span>⚙️</span> Settings
-                </button>
-                <div class="api-status">
-                    <div class="status-dot"></div>
-                    <span>JARVIS Online</span>
-                </div>
-            </div>
-
-        </aside>
-
-        <!-- =========================================================
-           MAIN CONTENT CONTAINER
-        ========================================================= -->
-        <main class="main-content">
-
-            <!-- Chat Header -->
-            <header class="chat-header">
-                <button id="sidebarToggle" class="sidebar-toggle" type="button" aria-label="Toggle Sidebar">
-                    ≡
-                </button>
-
-                <div class="mobile-brand">
-                    <div class="brand-icon">🌐</div>
-                    <div>
-                        <h1>JARVIS</h1>
-                        <p>
-                            Your personal AI assistant
-                            <span id="tempChatBadge" class="temp-badge" style="display: none;">• Temporary Chat</span>
-                        </p>
-                    </div>
-                </div>
-            </header>
-
-            <!-- Chat Body (Scrollable Area) -->
-            <div id="chatBody" class="chat-body">
-
-                <!-- Welcome Section -->
-                <div class="welcome-section">
-                    <div class="welcome-icon">🌐</div>
-                    <h2 id="welcomeGreeting">Yo, what's good?</h2>
-                    <p>Ask questions, learn something new, or explore your ideas with JARVIS.</p>
-
-                    <!-- Suggestions Grid -->
-                    <div class="suggestions">
-                        <div class="suggestion-card" data-prompt="Explain artificial intelligence in simple words">
-                            <span class="suggestion-icon">🧠</span>
-                            <span>Explain AI simply</span>
-                        </div>
-                        <div class="suggestion-card" data-prompt="Teach me Python programming from beginner level">
-                            <span class="suggestion-icon">💻</span>
-                            <span>Learn Python</span>
-                        </div>
-                        <div class="suggestion-card" data-prompt="Give me some interesting project ideas for a beginner programmer">
-                            <span class="suggestion-icon">💡</span>
-                            <span>Get project ideas</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Explore AI Workspace -->
-                <section id="exploreWorkspace" class="explore-workspace" hidden aria-labelledby="exploreWorkspaceTitle">
-                    <div class="explore-workspace-header">
-                        <span class="explore-workspace-kicker">JARVIS LABS</span>
-                        <h2 id="exploreWorkspaceTitle">Explore what JARVIS can do.</h2>
-                        <p>Pick a ready-made prompt, choose a working persona, or try a focused AI tool.</p>
-                    </div>
-
-                    <div class="explore-persona-panel">
-                        <div>
-                            <span class="explore-section-label">PERSONA</span>
-                            <strong id="activePersonaName">Balanced Assistant</strong>
-                        </div>
-                        <div class="explore-persona-options" role="group" aria-label="Choose JARVIS persona">
-                            <button class="persona-option active" type="button" data-persona="Balanced Assistant" data-persona-instruction="Be helpful, clear, and balanced.">Balanced</button>
-                            <button class="persona-option" type="button" data-persona="Strict Tech Tutor" data-persona-instruction="Teach step by step, challenge assumptions, and focus on technical accuracy.">Tech Tutor</button>
-                            <button class="persona-option" type="button" data-persona="Brainstorming Partner" data-persona-instruction="Generate bold alternatives, creative connections, and practical next steps.">Brainstorm</button>
-                            <button class="persona-option" type="button" data-persona="Creative Mode" data-persona-instruction="Use vivid imagination, expressive language, and original ideas.">Creative</button>
-                        </div>
-                    </div>
-
-                    <div class="explore-section-heading">
-                        <span>Prompt Library</span>
-                        <small>One click to start</small>
-                    </div>
-                    <div class="explore-prompt-library">
-                        <article class="explore-category-card">
-                            <div class="explore-category-title"><span>⌘</span><strong>Development</strong></div>
-                            <button class="explore-prompt-card" type="button" data-prompt="Review this code for bugs, security issues, and improvements. Explain each recommendation clearly.">Code review</button>
-                            <button class="explore-prompt-card" type="button" data-prompt="Explain this programming concept step by step, then give me a small example and a practice exercise.">Explain a concept</button>
-                            <button class="explore-prompt-card" type="button" data-prompt="Help me debug this error. Ask for the missing context first, then provide a systematic fix.">Debug an error</button>
-                        </article>
-                        <article class="explore-category-card">
-                            <div class="explore-category-title"><span>✦</span><strong>Writing</strong></div>
-                            <button class="explore-prompt-card" type="button" data-prompt="Rewrite this text to be clearer, more polished, and natural while preserving my meaning.">Polish my writing</button>
-                            <button class="explore-prompt-card" type="button" data-prompt="Turn this rough idea into a concise outline with a strong opening, logical sections, and a memorable conclusion.">Build an outline</button>
-                            <button class="explore-prompt-card" type="button" data-prompt="Act as an editor and give constructive feedback on the tone, structure, clarity, and strongest parts of this text.">Get editorial feedback</button>
-                        </article>
-                        <article class="explore-category-card">
-                            <div class="explore-category-title"><span>◎</span><strong>Ideas & Learning</strong></div>
-                            <button class="explore-prompt-card" type="button" data-prompt="Help me brainstorm ten original ideas for a project, including the audience, core feature, and first step.">Brainstorm ideas</button>
-                            <button class="explore-prompt-card" type="button" data-prompt="Teach me this topic like a patient mentor. Start with the basics and check my understanding as we go.">Learn something new</button>
-                            <button class="explore-prompt-card" type="button" data-prompt="Analyze this idea from multiple perspectives, including benefits, risks, hidden assumptions, and practical next steps.">Analyze an idea</button>
-                        </article>
-                    </div>
-
-                    <div class="explore-section-heading">
-                        <span>Tool Showcase</span>
-                        <small>Focused workflows</small>
-                    </div>
-                    <div class="explore-tools-grid">
-                        <button id="exploreImageAnalyzer" class="explore-tool-card" type="button">
-                            <span class="explore-tool-icon">▧</span>
-                            <span><strong>Image Analyzer</strong><small>Upload an image and ask JARVIS what it sees.</small></span>
-                            <span class="explore-tool-arrow">→</span>
-                        </button>
-                        <button class="explore-tool-card" type="button" data-prompt="Help me plan a focused work session. Ask what I need to accomplish and create a realistic sequence of steps.">
-                            <span class="explore-tool-icon">◷</span>
-                            <span><strong>Focus Planner</strong><small>Turn a goal into a practical action plan.</small></span>
-                            <span class="explore-tool-arrow">→</span>
-                        </button>
-                    </div>
-                </section>
-
-                <!-- History Archive Workspace -->
-                <section id="historyArchiveWorkspace" class="history-archive-workspace" hidden aria-labelledby="historyArchiveTitle">
-                    <div class="history-archive-header">
-                        <div>
-                            <span class="explore-workspace-kicker">JARVIS ARCHIVE</span>
-                            <h2 id="historyArchiveTitle">Your conversation archive.</h2>
-                            <p>Search, organize, export, and reopen your user-scoped conversations.</p>
-                        </div>
-                        <button id="historyArchiveBackButton" class="archive-secondary-button" type="button">Back to Chat</button>
-                    </div>
-                    <div class="history-archive-toolbar">
-                        <label class="archive-search-box" for="historySearchInput">
-                            <span aria-hidden="true">⌕</span>
-                            <input id="historySearchInput" type="search" placeholder="Search conversations and messages…" autocomplete="off">
-                        </label>
-                        <div class="archive-filter-group" role="group" aria-label="History filters">
-                            <button class="archive-filter active" type="button" data-history-filter="all">All</button>
-                            <button class="archive-filter" type="button" data-history-filter="pinned">Pinned</button>
-                        </div>
-                        <button id="historySelectAllButton" class="archive-secondary-button" type="button">Select all</button>
-                        <button id="historyExportSelectedButton" class="archive-primary-button" type="button" disabled>Export selected</button>
-                        <button id="historyDeleteSelectedButton" class="archive-danger-button" type="button" disabled>Delete selected</button>
-                    </div>
-                    <div id="historyArchiveSummary" class="history-archive-summary" aria-live="polite"></div>
-                    <div id="historyArchiveList" class="history-archive-list"></div>
-                    <div id="historyArchiveEmpty" class="history-archive-empty" hidden>
-                        <div class="history-empty-icon">⌁</div>
-                        <strong>No conversations found</strong>
-                        <p>Try a different search or start a new conversation with JARVIS.</p>
-                    </div>
-                </section>
-
-                <!-- Default Greeting Message -->
-
-            </div>
-
-            <!-- =========================================================
-               INPUT AREA (RESTORED TO ORIGINAL LAYOUT)
-            ========================================================= -->
-        <!-- Input Area -->
-            <div class="input-area">
-                
-                <!-- Main Input Box -->
-                <div class="input-box">
-                    
-                    <!-- 1. ATTACHMENT PREVIEW BOX (MOVED HERE!) -->
-                    <div id="attachmentPreview" class="attachment-preview" style="display: none;">
-                        <!-- Content will be injected by JavaScript -->
-                    </div>
-
-                    <!-- 2. Attach Button -->
-                    <button id="attachButton" class="attach-button" type="button" aria-label="Attach file">
-                        +
-                    </button>
-
-                    <!-- Attachment Popup Menu -->
-                    <div id="attachmentMenu" class="attachment-menu">
-                        <button id="photoOption" class="attachment-option" type="button">
-                            <span class="attachment-icon">🖼️</span> Upload Photo
-                        </button>
-                        <button id="cameraOption" class="attachment-option" type="button">
-                            <span class="attachment-icon">📷</span> Take Photo
-                        </button>
-                        <button id="fileOption" class="attachment-option" type="button">
-                            <span class="attachment-icon">📄</span> Upload File
-                        </button>
-                    </div>
-
-                    <!-- Hidden File Inputs -->
-                    <input type="file" id="photoInput" accept="image/*" style="display: none;">
-                    <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display: none;">
-                    <input type="file" id="fileInput" style="display: none;">
-
-                    <!-- Prompt Textarea -->
-                    <textarea id="prompt" placeholder="Ask JARVIS anything..." rows="1"></textarea>
-
-                    <!-- Voice Input Button -->
-                    <button id="voiceInputButton" class="voice-button" type="button" aria-label="Start voice input" title="Voice input">
-                        🎙️
-                    </button>
-
-                    <!-- Send Button -->
-                    <button id="askButton" class="send-button" type="button" aria-label="Send message">
-                        ↑
-                    </button>
-                </div>
-                <div class="composer-meta" aria-live="polite">
-                    <span id="voiceVisualizer" class="voice-visualizer" aria-hidden="true" hidden>
-                        <span></span><span></span><span></span><span></span><span></span>
-                    </span>
-                    <span id="composerStatus">Ready</span>
-                </div>
-                <div class="input-hint">JARVIS may make mistakes. Please verify!</div>
-            </div>
-
+  <dialog id="appearanceDialog" class="dialog appearance-dialog" aria-modal="true" aria-labelledby="appearanceTitle">
+    <div class="dialog-header"><div class="dialog-symbol"><svg class="icon"><use href="#i-image"/></svg></div><button class="icon-button" type="button" data-close aria-label="Close appearance"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <span class="section-eyebrow">A LITTLE MORE YOU</span><h2 id="appearanceTitle">Set the atmosphere.</h2><p class="dialog-description">A backdrop for your thoughts. Changes are saved on this browser.</p>
+    <div class="appearance-preview"><div class="preview-sidebar"></div><div class="preview-content"><span class="preview-spark">✦</span><span class="preview-line long"></span><span class="preview-line short"></span><span class="preview-composer"></span></div><span class="preview-caption">Your workspace, reimagined</span></div>
+    <div class="section-label">Choose a wallpaper</div>
+    <div class="wallpaper-grid">
+      <button class="wallpaper-option selected" data-wallpaper="aurora" aria-pressed="true"><span class="wallpaper-thumbnail aurora"><svg class="icon selection-check"><use href="#i-check"/></svg></span><span>Aurora</span></button>
+      <button class="wallpaper-option" data-wallpaper="midnight" aria-pressed="false"><span class="wallpaper-thumbnail midnight"><svg class="icon selection-check"><use href="#i-check"/></svg></span><span>Midnight</span></button>
+      <button class="wallpaper-option" data-wallpaper="dusk" aria-pressed="false"><span class="wallpaper-thumbnail dusk"><svg class="icon selection-check"><use href="#i-check"/></svg></span><span>Dusk</span></button>
+      <button class="wallpaper-option" data-wallpaper="forest" aria-pressed="false"><span class="wallpaper-thumbnail forest"><svg class="icon selection-check"><use href="#i-check"/></svg></span><span>Forest</span></button>
+      <button class="wallpaper-option" data-wallpaper="plain" aria-pressed="false"><span class="wallpaper-thumbnail plain"><svg class="icon selection-check"><use href="#i-check"/></svg></span><span>Minimal</span></button>
     </div>
-    <script src="{{ url_for('static', filename='wallpaper.js') }}"></script>
+    <button class="upload-wallpaper" data-action="upload-wallpaper"><svg class="icon"><use href="#i-upload"/></svg><span><strong>Bring your own wallpaper</strong><small>JPG, PNG or WebP · stays on this browser</small></span><span class="upload-label">Choose image</span></button><input id="wallpaperInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+    <div class="appearance-adjustments"><label class="range-field" for="wallpaperDim"><span>Background dimming<output id="dimValue" for="wallpaperDim">45%</output></span><input id="wallpaperDim" type="range" min="20" max="90" value="45"></label><label class="range-field" for="wallpaperBlur"><span>Soft focus<output id="blurValue" for="wallpaperBlur">0px</output></span><input id="wallpaperBlur" type="range" min="0" max="16" value="0"></label></div>
+    <div class="accent-row"><span>Accent color</span><div class="accent-options" role="group" aria-label="Accent color"><button class="accent-option cyan selected" data-accent="cyan" aria-label="Cyan accent" aria-pressed="true"><svg class="icon"><use href="#i-check"/></svg></button><button class="accent-option violet" data-accent="violet" aria-label="Violet accent" aria-pressed="false"><svg class="icon"><use href="#i-check"/></svg></button><button class="accent-option emerald" data-accent="emerald" aria-label="Emerald accent" aria-pressed="false"><svg class="icon"><use href="#i-check"/></svg></button></div><button class="text-button reset-appearance" data-action="reset-appearance">Reset appearance</button></div>
+    <div class="dialog-footer"><span class="saved-note"><svg class="icon"><use href="#i-check"/></svg>Changes save automatically</span><button class="primary-button" data-close>Done</button></div>
+  </dialog>
 
-    <!-- =========================================================
-       CAMERA MODAL
-    ========================================================= -->
-    <div id="cameraModal" class="custom-modal">
-        <div class="custom-modal-box" style="max-width: 500px;">
-            <h3 style="margin-bottom: 16px;">Take a Photo</h3>
-            
-            <div class="camera-container">
-                <!-- Video element to show the live webcam feed -->
-                <video id="cameraStream" autoplay playsinline style="width: 100%; border-radius: 8px; background: #000;"></video>
-                <!-- Hidden canvas to capture the freeze-frame -->
-                <canvas id="cameraCanvas" style="display: none;"></canvas>
-            </div>
-            
-            <div class="custom-modal-buttons" style="margin-top: 20px;">
-                <button id="closeCameraButton" class="modal-cancel-button" type="button">Cancel</button>
-                <button id="capturePhotoButton" class="modal-confirm-button" type="button" style="background: #4f46e5; color: white;">📸 Capture</button>
-            </div>
-        </div>
+  <dialog id="libraryDialog" class="dialog library-dialog" aria-modal="true" aria-labelledby="libraryTitle">
+    <div class="dialog-header"><div class="dialog-symbol"><svg class="icon"><use href="#i-grid"/></svg></div><button class="icon-button" type="button" data-close aria-label="Close prompt library"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <span class="section-eyebrow">SKIP THE BLANK PAGE</span><h2 id="libraryTitle">A small spark helps.</h2><p class="dialog-description">Pick a starting point, add your details, and make it your own.</p>
+    <div class="library-grid">
+      <button class="library-card" data-persona="tutor" data-prompt="Be my patient study tutor. Ask me the topic and my current understanding. Explain one idea at a time, use a simple example, and ask me a question to check my understanding."><svg class="icon"><use href="#i-book"/></svg><strong>Understand a concept</strong><span>A patient explanation, one idea at a time.</span><small>LEARNING</small></button>
+      <button class="library-card" data-persona="tutor" data-prompt="Help me create a realistic study plan. Ask about my subjects, exam date, and available study time. Include short practice sessions and revision."><svg class="icon"><use href="#i-grid"/></svg><strong>Plan my study session</strong><span>Turn a long to-do list into a clear next step.</span><small>LEARNING</small></button>
+      <button class="library-card" data-persona="coder" data-prompt="Review the code I provide. First explain what it does, then identify likely bugs and suggest small improvements. Ask me for the code and its intended behavior."><svg class="icon"><use href="#i-code"/></svg><strong>A second pair of eyes</strong><span>Review code and understand the tradeoffs.</span><small>DEVELOPMENT</small></button>
+      <button class="library-card" data-persona="coder" data-prompt="Help me debug an error step by step. Ask for the error message, relevant code, and what I expected. Explain the cause before suggesting a fix."><svg class="icon"><use href="#i-chip"/></svg><strong>Untangle an error</strong><span>Find the cause and learn from the fix.</span><small>DEVELOPMENT</small></button>
+      <button class="library-card" data-persona="general" data-prompt="Help me brainstorm a small project I can finish. Ask about my interests, skills, and time. Suggest three practical ideas and help me choose the first feature."><svg class="icon"><use href="#i-bulb"/></svg><strong>Find my next project</strong><span>Small enough to finish. Interesting enough to start.</span><small>IDEAS</small></button>
+      <button class="library-card" data-persona="writer" data-prompt="Improve my writing while keeping my meaning and natural voice. Ask me for the text, audience, and desired tone. Explain the important edits briefly."><svg class="icon"><use href="#i-pen"/></svg><strong>Make my words clearer</strong><span>A thoughtful edit that still sounds like you.</span><small>WRITING</small></button>
     </div>
+  </dialog>
 
-    <!-- =========================================================
-       DELETE MODAL
-    ========================================================= -->
-    <div id="deleteModal">
-        <div class="delete-modal-box">
-            <div class="delete-modal-icon">🗑</div>
-            <h3>Delete chat?</h3>
-            <p id="deleteModalText">Do you really want to delete this chat?</p>
-            <div class="delete-modal-buttons">
-                <button id="cancelDeleteButton" class="modal-cancel-button" type="button">Cancel</button>
-                <button id="confirmDeleteButton" class="modal-confirm-button" type="button">Delete</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- =========================================================
-         MICROPHONE PERMISSION MODAL
-    ========================================================= -->
-    <div id="voicePermissionModal" class="voice-permission-modal" role="dialog" aria-modal="true" aria-labelledby="voicePermissionTitle" aria-describedby="voicePermissionText" hidden>
-        <div class="voice-permission-card">
-            <button id="closeVoicePermissionButton" class="voice-permission-close" type="button" aria-label="Close microphone permission dialog">×</button>
-            <div class="voice-permission-icon" aria-hidden="true">🎙️</div>
-            <h3 id="voicePermissionTitle">Talk to JARVIS</h3>
-            <p id="voicePermissionText">Allow microphone access to speak your prompts instead of typing them. You can change this permission anytime in your browser settings.</p>
-            <div class="voice-permission-actions">
-                <button id="cancelVoicePermissionButton" class="modal-cancel-button" type="button">Not now</button>
-                <button id="allowVoicePermissionButton" class="modal-confirm-button voice-permission-allow" type="button">Allow microphone</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Optional interface sound effects -->
-    <script src="{{ url_for('static', filename='audio.js') }}"></script>
-    <!-- Main JavaScript -->
-    <script src="{{ url_for('static', filename='script.js') }}"></script>
-
+  <dialog id="confirmDialog" class="dialog confirm-dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <form id="confirmForm"><div class="dialog-header"><div class="dialog-symbol"><svg class="icon"><use href="#i-chat"/></svg></div><button class="icon-button" type="button" data-close aria-label="Close dialog"><svg class="icon"><use href="#i-close"/></svg></button></div><h2 id="confirmTitle">Manage conversation</h2><p id="confirmDescription" class="dialog-description"></p><label class="sr-only" for="confirmInput">Conversation title</label><input id="confirmInput" class="dialog-text-input" maxlength="160" hidden><div class="dialog-footer"><button class="secondary-button" type="button" data-close>Cancel</button><button id="confirmSubmit" class="primary-button" type="submit">Confirm</button></div></form>
+  </dialog>
+  <div id="chatMenu" class="chat-menu" role="menu" hidden><button data-action="rename-chat" role="menuitem"><svg class="icon"><use href="#i-pen"/></svg>Rename</button><button data-action="pin-chat" role="menuitem"><svg class="icon"><use href="#i-pin"/></svg>Pin conversation</button><button class="danger" data-action="delete-chat" role="menuitem"><svg class="icon"><use href="#i-trash"/></svg>Delete</button></div>
+  <div id="toastRegion" class="toast-region" role="status" aria-live="polite"></div>
 </body>
 </html>

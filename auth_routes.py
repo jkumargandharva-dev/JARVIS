@@ -6,8 +6,8 @@ import secrets
 from functools import wraps
 from urllib.parse import urlencode
 
-import requests
-from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
+import httpx
+from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 
 from auth_db import (
     create_email_user,
@@ -31,6 +31,8 @@ def login_required(view):
     def wrapped(*args, **kwargs):
         user = current_user()
         if user is None:
+            if request.path.startswith("/api/") or request.path == "/ask":
+                return jsonify({"success": False, "error": "Please sign in to continue."}), 401
             return redirect(url_for("auth.login", next=request.path))
         return view(*args, **kwargs)
 
@@ -38,6 +40,9 @@ def login_required(view):
 
 
 def current_user():
+    if not current_app.config.get("JARVIS_REQUIRE_LOGIN", False):
+        local_user_id = current_app.config.get("LOCAL_USER_ID")
+        return find_user_by_id(local_user_id) if isinstance(local_user_id, int) else None
     user_id = session.get("user_id")
     if not isinstance(user_id, int):
         return None
@@ -186,7 +191,7 @@ def google_callback():
         return redirect(url_for("auth.login"))
 
     try:
-        token_response = requests.post(
+        token_response = httpx.post(
             "https://oauth2.googleapis.com/token",
             data={
                 "code": code,
@@ -202,7 +207,7 @@ def google_callback():
         if not access_token:
             raise ValueError("No access token returned")
 
-        profile_response = requests.get(
+        profile_response = httpx.get(
             "https://openidconnect.googleapis.com/v1/userinfo",
             headers={"Authorization": f"Bearer {access_token}"},
             timeout=10,
@@ -236,7 +241,7 @@ def google_callback():
 
         _login_user(user)
         return redirect(next_url)
-    except (requests.RequestException, ValueError, TypeError, KeyError):
-        current_app.logger.exception("Google OAuth callback failed")
+    except (httpx.HTTPError, ValueError, TypeError, KeyError):
+        current_app.logger.warning("Google OAuth callback failed")
         flash("Google sign-in could not be completed. Please try again.", "error")
         return redirect(url_for("auth.login"))
