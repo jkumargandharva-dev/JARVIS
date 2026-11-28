@@ -139,6 +139,50 @@ def set_conversation_pinned(user_id: int, conversation_id: int, pinned: bool) ->
         return cursor.rowcount == 1
 
 
+def update_conversation(user_id: int, conversation_id: int, *, title: str | None = None, pinned: bool | None = None) -> bool:
+    assignments: list[str] = []
+    values: list[Any] = []
+    if title is not None:
+        assignments.append("title = ?")
+        values.append(title)
+    if pinned is not None:
+        assignments.append("is_pinned = ?")
+        values.append(int(pinned))
+    if not assignments:
+        return False
+    with get_db() as db:
+        cursor = db.execute(
+            f"UPDATE conversations SET {', '.join(assignments)} WHERE id = ? AND user_id = ?",
+            (*values, conversation_id, user_id),
+        )
+        return cursor.rowcount == 1
+
+
+def add_exchange(user_id: int, conversation_id: int, question: str, reply: str) -> bool:
+    """Persist a complete turn in one transaction, or persist neither message."""
+    if not isinstance(question, str) or not isinstance(reply, str) or not question.strip() or not reply.strip():
+        return False
+    if len(question) > 50_000 or len(reply) > 120_000:
+        return False
+    now = _now()
+    with get_db() as db:
+        owned = db.execute(
+            "SELECT is_temporary FROM conversations WHERE id = ? AND user_id = ?",
+            (conversation_id, user_id),
+        ).fetchone()
+        if owned is None or bool(owned["is_temporary"]):
+            return False
+        db.executemany(
+            "INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, ?, ?, ?)",
+            [
+                (conversation_id, "user", question.strip(), now),
+                (conversation_id, "assistant", reply.strip(), now),
+            ],
+        )
+        db.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conversation_id))
+        return True
+
+
 def get_settings(user_id: int) -> dict[str, Any]:
     with get_db() as db:
         row = db.execute("SELECT settings_json FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
@@ -152,7 +196,8 @@ def get_settings(user_id: int) -> dict[str, Any]:
 
 
 def save_settings(user_id: int, settings: dict[str, Any]) -> None:
-    payload = json.dumps(settings, ensure_ascii=False)[:20000]
+    # The API validates the size; never truncate JSON into an unreadable value.
+    payload = json.dumps(settings, ensure_ascii=False)
     with get_db() as db:
         db.execute(
             """

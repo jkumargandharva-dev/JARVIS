@@ -1,0 +1,182 @@
+name: JARVIS checks
+
+on:
+  push:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run backend checks
+        run: python -m pytest -q
+
+  windows-launcher:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out into a folder with spaces
+        uses: actions/checkout@v4
+        with:
+          path: JARVIS workspace
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up through the Windows launcher
+        shell: cmd
+        run: call "JARVIS workspace\start-jarvis.cmd" --setup-only
+      - name: Reuse the environment from another working directory
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $launcher = Join-Path $env:GITHUB_WORKSPACE 'JARVIS workspace\start-jarvis.cmd'
+          $marker = Join-Path $env:GITHUB_WORKSPACE 'JARVIS workspace\.venv\jarvis-requirements.installed.txt'
+          $before = (Get-Item $marker).LastWriteTimeUtc
+          $output = @(& $launcher --setup-only)
+          $result = $LASTEXITCODE
+          $output | Write-Output
+          if ($result -ne 0) { throw "Launcher exited with $result" }
+          if ($output -notcontains 'Dependencies are already up to date.') {
+            throw 'The second setup did not reuse the installed dependencies.'
+          }
+          if ((Get-Item $marker).LastWriteTimeUtc -ne $before) {
+            throw 'The dependency marker changed during an unchanged setup.'
+          }
+      - name: Verify backend behavior on Windows
+        shell: pwsh
+        working-directory: JARVIS workspace
+        run: |
+          & '.\.venv\Scripts\python.exe' -m pip install -r requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & '.\.venv\Scripts\python.exe' -m pytest -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Start Flask and check its health endpoint
+        shell: pwsh
+        working-directory: JARVIS workspace
+        run: |
+          @'
+          import os
+          import socket
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          from pathlib import Path
+          import httpx
+
+          with socket.socket() as listener:
+              listener.bind(("127.0.0.1", 0))
+              port = listener.getsockname()[1]
+          with tempfile.TemporaryDirectory() as temporary:
+              env = dict(os.environ, JARVIS_HOST="127.0.0.1", PORT=str(port),
+                         JARVIS_DATABASE=str(Path(temporary) / "smoke.sqlite3"))
+              process = subprocess.Popen([sys.executable, "app.py"], env=env)
+              try:
+                  for attempt in range(40):
+                      if process.poll() is not None:
+                          raise RuntimeError("Flask exited before becoming ready")
+                      try:
+                          response = httpx.get(f"http://127.0.0.1:{port}/health", timeout=1, trust_env=False)
+                          response.raise_for_status()
+                          print("Windows Flask health check passed.")
+                          break
+                      except httpx.HTTPError:
+                          time.sleep(0.25)
+                  else:
+                      raise RuntimeError("Flask did not become ready")
+              finally:
+                  process.terminate()
+                  try:
+                      process.wait(timeout=5)
+                  except subprocess.TimeoutExpired:
+                      process.kill()
+                      process.wait(timeout=5)
+          '@ | & '.\.venv\Scripts\python.exe' -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  ollama-live:
+    # One live job per push; PR checks still run the isolated backend tests.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      JARVIS_DATABASE: ${{ github.workspace }}/jarvis-live.sqlite3
+      JARVIS_PROVIDER: ollama
+      OLLAMA_BASE_URL: http://localhost:11434
+      OLLAMA_MODEL: smollm2:135m
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install JARVIS dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Install official Ollama and a small smoke-test model
+        run: |
+          curl -fsSL https://ollama.com/install.sh -o "$RUNNER_TEMP/install-ollama.sh"
+          sh "$RUNNER_TEMP/install-ollama.sh"
+          sudo systemctl start ollama
+          for attempt in {1..30}; do
+            if curl -fsS http://localhost:11434/api/tags > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if ! curl -fsS http://localhost:11434/api/tags > /dev/null; then
+            sudo journalctl -u ollama --no-pager -n 40
+            exit 1
+          fi
+          if ! ollama pull smollm2:135m > "$RUNNER_TEMP/ollama-model-download.log" 2>&1; then
+            tail -n 20 "$RUNNER_TEMP/ollama-model-download.log"
+            exit 1
+          fi
+          ollama --version
+      - name: Verify model discovery and real generation
+        run: |
+          python check_connection.py --provider ollama --json
+          python check_connection.py --provider ollama --chat --model smollm2:135m --json
+      - name: Exercise two streamed turns through Flask
+        run: |
+          python - <<'PY'
+          import json
+          from app import app
+
+          history = []
+          with app.test_client() as client:
+              for question in ["Say hello in one short sentence.", "Repeat your greeting in a shorter sentence."]:
+                  history.append({"role": "user", "content": question})
+                  response = client.post("/api/chat", json={
+                      "provider": "ollama", "model": "smollm2:135m",
+                      "messages": history, "responseStyle": "concise",
+                  }, buffered=False)
+                  assert response.status_code == 200
+                  events = [json.loads(line) for chunk in response.response for line in chunk.splitlines() if line]
+                  assert events and events[-1]["type"] == "done", "Stream did not complete"
+                  assert not any(event["type"] == "error" for event in events)
+                  reply = "".join(event.get("content", "") for event in events if event["type"] == "token")
+                  assert reply.strip(), "Model returned an empty reply"
+                  history.append({"role": "assistant", "content": reply})
+                  response.close()
+                  print(f"Real Ollama turn {len(history) // 2}: completed, {len(reply)} reply characters.")
+          PY
