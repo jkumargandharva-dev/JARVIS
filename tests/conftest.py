@@ -15,11 +15,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 @pytest.fixture(autouse=True)
 def clean_provider_environment(monkeypatch):
     """A developer's .env or shell credentials must not affect test requests."""
-    prefixes = ("OLLAMA_", "GROQ_", "OPENROUTER_", "GEMINI_", "CUSTOM_")
-    exact = {"JARVIS_PROVIDER", "JARVIS_BASE_URL", "JARVIS_MODEL", "JARVIS_API_KEY"}
+    prefixes = ("OLLAMA_", "GROQ_", "OPENROUTER_", "GEMINI_", "CUSTOM_", "OPENAI_")
+    exact = {"JARVIS_PROVIDER", "JARVIS_BASE_URL", "JARVIS_MODEL", "JARVIS_API_KEY", "JARVIS_REQUIRE_LOGIN"}
     for name in list(os.environ):
         if name in exact or name.startswith(prefixes):
             monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def isolated_chatgpt_storage(tmp_path, monkeypatch):
+    import auth_db
+    import chatgpt_auth
+
+    monkeypatch.setattr(auth_db, "DATABASE_PATH", tmp_path / "workspace.sqlite3")
+    monkeypatch.setattr(chatgpt_auth, "AUTH_DIRECTORY", tmp_path / "chatgpt-accounts")
+    monkeypatch.setattr(chatgpt_auth, "_metadata_cache", None)
+    monkeypatch.setattr(chatgpt_auth, "_jwks_cache", None)
+    monkeypatch.setattr(chatgpt_auth, "_pending", {})
 
 
 @pytest.fixture(autouse=True)

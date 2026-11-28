@@ -5,6 +5,8 @@
   const all = (query, root = document) => [...root.querySelectorAll(query)];
   const SETTINGS_KEY = 'jarvisWorkspaceV2';
   const PRESETS = {
+    chatgpt: {name: 'ChatGPT', baseUrl: 'https://api.openai.com/v1', model: ''},
+    openai: {name: 'OpenAI API', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.4-mini'},
     ollama: {name: 'Ollama', baseUrl: 'http://localhost:11434'},
     groq: {name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1'},
     openrouter: {name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1'},
@@ -18,14 +20,16 @@
     writer: 'Be a thoughtful writing partner. Preserve the user’s meaning and use clear, natural language.'
   };
   const state = {
-    config: {provider: 'ollama', baseUrl: PRESETS.ollama.baseUrl, model: ''},
+    config: {provider: 'chatgpt', baseUrl: PRESETS.chatgpt.baseUrl, model: ''},
     profiles: {}, apiKeys: new Map(), providers: [], serverConfig: null,
     appearance: {wallpaper: 'aurora', dim: 45, blur: 0, accent: 'cyan'},
     messages: [], conversations: [], activeId: null, menuId: null,
     temporary: false, busy: false, controller: null, attachment: null,
     responseStyle: 'balanced', persona: 'general',
     connection: 'Not connected', loadEpoch: 0, modelsEpoch: 0, hasSavedConnection: false,
-    recognition: null, listening: false, utterance: null, confirmResolve: null
+    recognition: null, listening: false, utterance: null, confirmResolve: null,
+    modelsLoading: false,
+    chatgpt: {status: null, busy: false, loading: false, epoch: 0, models: [], catalogAccountId: null}
   };
 
   function node(tag, className, text) {
@@ -46,17 +50,23 @@
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
       if (saved.config && PRESETS[saved.config.provider]) {
-        state.hasSavedConnection = Boolean(saved.config.model && saved.config.baseUrl);
+        // A deliberately chosen provider remains chosen even before its first model is set.
+        state.hasSavedConnection = true;
         state.config = {
           provider: saved.config.provider,
-          baseUrl: String(saved.config.baseUrl || PRESETS[saved.config.provider].baseUrl),
+          baseUrl: saved.config.provider === 'chatgpt' ? PRESETS.chatgpt.baseUrl
+            : String(saved.config.baseUrl || PRESETS[saved.config.provider].baseUrl),
           model: String(saved.config.model || '')
         };
       }
       if (saved.profiles && typeof saved.profiles === 'object') {
         for (const [key, value] of Object.entries(saved.profiles)) {
           if (PRESETS[key] && value && typeof value === 'object') {
-            state.profiles[key] = {baseUrl: String(value.baseUrl || ''), model: String(value.model || '')};
+            state.profiles[key] = {
+              baseUrl: key === 'chatgpt' ? PRESETS.chatgpt.baseUrl : String(value.baseUrl || ''),
+              model: String(value.model || ''),
+              ...(key === 'chatgpt' && typeof value.accountId === 'string' ? {accountId: value.accountId} : {})
+            };
           }
         }
       }
@@ -89,7 +99,10 @@
     try { data = await response.json(); }
     catch (_) { throw new Error('JARVIS could not read the server response. Refresh the page or check that the Python app is running.'); }
     if (!response.ok || data.success === false) {
-      throw new Error(data.error || data.message || 'The request could not be completed.');
+      const error = new Error(data.error || data.message || 'The request could not be completed.');
+      if (typeof data.canonicalUrl === 'string') error.canonicalUrl = data.canonicalUrl;
+      if (typeof data.code === 'string') error.code = data.code;
+      throw error;
     }
     return data;
   }
@@ -103,6 +116,13 @@
   }
 
   function providerPayload(config = state.config, enteredKey) {
+    // ChatGPT authorization is held by the local server, never the page or its storage.
+    if (config.provider === 'chatgpt') {
+      return {
+        provider: 'chatgpt', baseUrl: PRESETS.chatgpt.baseUrl, model: config.model,
+        accountId: config.accountId || state.chatgpt.status?.activeAccountId || state.profiles.chatgpt?.accountId || ''
+      };
+    }
     const apiKey = enteredKey === undefined
       ? (state.apiKeys.get(keySlot(config.provider, config.baseUrl)) || '')
       : enteredKey.trim();
@@ -126,86 +146,343 @@
   }
 
   function openConnections() {
-    if (state.busy) { toast('Stop the current response before changing connections.'); return; }
+    if (state.busy || state.chatgpt.busy) { toast('Finish the current request before changing connections.'); return; }
     $('providerSelect').value = state.config.provider;
     $('baseUrlInput').value = state.config.baseUrl;
     $('modelInput').value = state.config.model;
-    $('apiKeyInput').value = state.apiKeys.get(keySlot(state.config.provider, state.config.baseUrl)) || '';
+    $('apiKeyInput').value = state.config.provider === 'chatgpt' ? ''
+      : state.apiKeys.get(keySlot(state.config.provider, state.config.baseUrl)) || '';
     $('modelList').replaceChildren();
-    $('connectionMessage').textContent = '';
+    if (state.config.provider === 'chatgpt') fillModelList(state.chatgpt.models);
+    setConnectionMessage('');
     updateKeyHelp();
     openDialog('connectionDialog');
+    if (state.config.provider === 'chatgpt') loadChatGPTStatus();
   }
 
   function connectionFormConfig() {
+    const provider = $('providerSelect').value;
     return {
-      provider: $('providerSelect').value,
-      baseUrl: $('baseUrlInput').value.trim().replace(/\/+$/, ''),
+      provider,
+      baseUrl: provider === 'chatgpt' ? PRESETS.chatgpt.baseUrl
+        : $('baseUrlInput').value.trim().replace(/\/+$/, ''),
       model: $('modelInput').value.trim()
     };
   }
 
+  function setConnectionMessage(text, kind = '') {
+    $('connectionMessage').textContent = text;
+    $('connectionMessage').classList.toggle('error', kind === 'error');
+    $('connectionMessage').classList.toggle('success', kind === 'success');
+  }
+
+  function showConnectionError(error) {
+    setConnectionMessage(error.message || 'The connection could not be completed.', 'error');
+    if (error.canonicalUrl) {
+      try {
+        const url = new URL(error.canonicalUrl);
+        if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && !url.username && !url.password) {
+          const link = node('a', 'canonical-connection-link', 'Open local JARVIS to continue');
+          link.href = url.href;
+          $('connectionMessage').append(document.createTextNode(' '), link);
+        }
+      } catch (_) { /* A malformed recovery URL is never used. */ }
+    }
+  }
+
   function updateKeyHelp() {
-    const local = $('providerSelect').value === 'ollama';
-    $('apiKeyInput').disabled = local;
+    const provider = $('providerSelect').value;
+    const local = provider === 'ollama';
+    const chatgpt = provider === 'chatgpt';
+    $('chatgptSection').hidden = !chatgpt;
+    $('baseUrlField').hidden = chatgpt;
+    $('baseUrlInput').disabled = chatgpt;
+    $('apiKeyField').hidden = chatgpt;
+    $('apiKeyInput').disabled = local || chatgpt;
+    if (chatgpt) {
+      $('baseUrlInput').value = PRESETS.chatgpt.baseUrl;
+      $('apiKeyInput').value = '';
+    }
     $('apiKeyInput').placeholder = local ? 'Not needed for local Ollama' : 'Paste your provider’s API key';
     $('keyHelp').textContent = local
       ? 'Local Ollama runs on your computer and does not need an API key.'
-      : 'Use a key from this provider. Entered keys stay in this tab’s memory; leave blank to use your .env configuration.';
+      : provider === 'openai'
+        ? 'OpenAI API billing is separate from a ChatGPT subscription. Use your own API key; entered keys stay in this tab’s memory, or leave blank to use .env.'
+        : 'Use a key from this provider. Entered keys stay in this tab’s memory; leave blank to use your .env configuration.';
+    $('modelHelp').textContent = chatgpt
+      ? 'Load the model catalog for the active ChatGPT account, then choose an available model.'
+      : 'Choose a chat model available to your provider or installed in Ollama.';
+    $('modelInput').placeholder = chatgpt ? 'Sign in, then load available models' : 'Load models, or enter a model ID';
+    renderChatGPTStatus();
+  }
+
+  function renderChatGPTStatus() {
+    const status = state.chatgpt.status;
+    const accounts = status?.accounts || [];
+    const activeId = status?.activeAccountId || '';
+    const connected = Boolean(status?.connected && activeId);
+    const chatgpt = $('providerSelect').value === 'chatgpt';
+    const working = state.chatgpt.busy || state.chatgpt.loading;
+    $('chatgptAccountControls').hidden = accounts.length === 0;
+    $('chatgptSignInButton').hidden = connected;
+    const select = $('chatgptAccountSelect');
+    const placeholder = node('option', '', 'Choose an account');
+    placeholder.value = '';
+    placeholder.disabled = true;
+    select.replaceChildren(placeholder, ...accounts.map((account) => {
+      const label = account.label || account.email || 'ChatGPT account';
+      const detail = account.email && !label.toLowerCase().includes(account.email.toLowerCase())
+        ? label + ' · ' + account.email : label;
+      const option = node('option', '', detail + (account.connected ? '' : ' · reconnect'));
+      option.value = account.id;
+      return option;
+    }));
+    select.value = activeId;
+    select.disabled = working || state.busy;
+    $('chatgptSignInButton').disabled = working || state.busy;
+    $('chatgptAddAccount').disabled = working || state.busy;
+    $('chatgptReauthorize').disabled = working || state.busy || !activeId;
+    $('chatgptSignOut').disabled = working || state.busy || !activeId;
+    $('providerSelect').disabled = state.chatgpt.busy;
+    $('chatgptStatus').textContent = state.chatgpt.busy ? 'Preparing your account request…'
+      : state.chatgpt.loading ? 'Checking your ChatGPT connection…'
+        : connected ? 'Signed in with ChatGPT. Load models to see what this account can use.'
+          : 'Sign in to choose the models available to your account.';
+    $('chatgptPlanNotice').textContent = status?.notice || (connected && !status.planEnabled
+      ? 'Plan access is not enabled for this account. Review access with ChatGPT or use Reauthorize.'
+      : 'Model access and usage follow the plan and permissions enabled for your ChatGPT account.');
+    const catalogReady = connected && state.chatgpt.catalogAccountId === activeId && state.chatgpt.models.length > 0;
+    $('modelInput').readOnly = chatgpt && !catalogReady;
+    $('refreshModels').disabled = state.modelsLoading || state.chatgpt.busy || (chatgpt && (!connected || state.chatgpt.loading));
+    $('refreshModels').textContent = state.modelsLoading ? 'Checking…' : 'Load models';
+  }
+
+  function resetChatGPTModel(accountId = '') {
+    ++state.modelsEpoch;
+    state.modelsLoading = false;
+    state.chatgpt.models = [];
+    state.chatgpt.catalogAccountId = null;
+    state.profiles.chatgpt = {baseUrl: PRESETS.chatgpt.baseUrl, model: '', accountId};
+    if (state.config.provider === 'chatgpt') state.config.model = '';
+    if ($('providerSelect').value === 'chatgpt') {
+      $('modelInput').value = '';
+      $('modelList').replaceChildren();
+    }
+    saveSettings();
+    updateConnection();
+  }
+
+  function applyChatGPTStatus(data, resetModel = false) {
+    const previousId = state.chatgpt.status?.activeAccountId || state.profiles.chatgpt?.accountId || '';
+    const activeAccountId = typeof data.activeAccountId === 'string' ? data.activeAccountId : '';
+    // Account metadata is held in memory. Access/refresh tokens are never returned to this page.
+    state.chatgpt.status = {
+      accounts: (Array.isArray(data.accounts) ? data.accounts : []).filter((account) => typeof account.id === 'string').map((account) => ({
+        id: account.id,
+        label: typeof account.label === 'string' ? account.label : '',
+        email: typeof account.email === 'string' ? account.email : '',
+        connected: account.connected === true,
+        planEnabled: account.planEnabled === true
+      })),
+      activeAccountId,
+      connected: data.connected === true,
+      planEnabled: data.planEnabled === true,
+      notice: typeof data.notice === 'string' ? data.notice : ''
+    };
+    if (resetModel || previousId !== activeAccountId) resetChatGPTModel(activeAccountId);
+    if (state.config.provider === 'chatgpt') {
+      state.connection = state.chatgpt.status.connected
+        ? (state.chatgpt.status.planEnabled ? 'ChatGPT account connected' : 'Review ChatGPT access')
+        : 'Sign in with ChatGPT';
+      updateConnection();
+    }
+    renderChatGPTStatus();
+  }
+
+  async function loadChatGPTStatus() {
+    if (state.chatgpt.busy) return;
+    const epoch = ++state.chatgpt.epoch;
+    state.chatgpt.loading = true;
+    renderChatGPTStatus();
+    try {
+      const data = await requestJSON('/api/chatgpt/status');
+      if (epoch !== state.chatgpt.epoch) return;
+      applyChatGPTStatus(data);
+    } catch (error) {
+      if (epoch !== state.chatgpt.epoch) return;
+      showConnectionError(error);
+    } finally {
+      if (epoch === state.chatgpt.epoch) {
+        state.chatgpt.loading = false;
+        renderChatGPTStatus();
+      }
+    }
+  }
+
+  async function handleChangedChatGPTAccount(error, provider) {
+    if (provider !== 'chatgpt' || !['chatgpt_account_changed', 'chatgpt_account_mismatch', 'chatgpt_session_changed'].includes(error.code)) return false;
+    // Another tab may have changed the server's active account. Discard its old
+    // model association before reading status; never retry on another account.
+    resetChatGPTModel(state.chatgpt.status?.activeAccountId || '');
+    state.connection = 'Choose a ChatGPT account and model';
+    updateConnection();
+    await loadChatGPTStatus();
+    setConnectionMessage('The ChatGPT account changed. Check the active account, then load and choose its model before trying again.', 'error');
+    toast('ChatGPT account changed. Choose the intended account and reload its models.', 'error');
+    return true;
+  }
+
+  function rememberConnection(config) {
+    state.config = config;
+    state.hasSavedConnection = true;
+    state.profiles[config.provider] = {
+      baseUrl: config.baseUrl,
+      model: config.model,
+      ...(config.provider === 'chatgpt' ? {accountId: state.chatgpt.status?.activeAccountId || ''} : {})
+    };
+    saveSettings();
+    updateConnection();
+  }
+
+  async function beginChatGPTSignIn(reconsent = false, addAccount = false) {
+    if (state.busy || state.chatgpt.busy || state.chatgpt.loading) return;
+    const accountId = addAccount ? undefined : state.chatgpt.status?.activeAccountId;
+    if (reconsent && !accountId) { setConnectionMessage('Choose an account before reauthorizing.', 'error'); return; }
+    // The explicit sign-in action saves this choice so the OAuth return opens the same provider.
+    resetChatGPTModel(accountId || '');
+    rememberConnection({provider: 'chatgpt', baseUrl: PRESETS.chatgpt.baseUrl, model: ''});
+    state.connection = 'Sign in with ChatGPT';
+    updateConnection();
+    ++state.chatgpt.epoch;
+    state.chatgpt.busy = true;
+    renderChatGPTStatus();
+    let navigating = false;
+    try {
+      const payload = accountId ? {accountId, ...(reconsent ? {reconsent: true} : {})} : {};
+      const data = await requestJSON('/api/chatgpt/sign-in', jsonOptions('POST', payload));
+      const url = new URL(data.authorizationUrl);
+      if (url.protocol !== 'https:' || url.hostname !== 'auth.openai.com' || url.port ||
+          url.pathname !== '/api/accounts/authorize' || url.username || url.password || url.hash) {
+        throw new Error('The sign-in service returned an invalid authorization URL.');
+      }
+      window.location.assign(url.href);
+      navigating = true;
+    } catch (error) {
+      showConnectionError(error);
+    } finally {
+      if (!navigating) {
+        state.chatgpt.busy = false;
+        renderChatGPTStatus();
+      }
+    }
+  }
+
+  async function selectChatGPTAccount() {
+    if (state.busy || state.chatgpt.busy || state.chatgpt.loading) { renderChatGPTStatus(); return; }
+    const accountId = $('chatgptAccountSelect').value;
+    if (!accountId || accountId === state.chatgpt.status?.activeAccountId) return;
+    ++state.chatgpt.epoch;
+    state.chatgpt.busy = true;
+    renderChatGPTStatus();
+    try {
+      const data = await requestJSON('/api/chatgpt/select', jsonOptions('POST', {accountId}));
+      applyChatGPTStatus(data, true);
+      setConnectionMessage('Account changed. Load its models before saving this connection.');
+    } catch (error) { showConnectionError(error); }
+    finally { state.chatgpt.busy = false; renderChatGPTStatus(); }
+  }
+
+  async function signOutChatGPTAccount() {
+    if (state.busy || state.chatgpt.busy || state.chatgpt.loading) return;
+    const accountId = state.chatgpt.status?.activeAccountId;
+    if (!accountId) return;
+    ++state.chatgpt.epoch;
+    state.chatgpt.busy = true;
+    renderChatGPTStatus();
+    try {
+      const data = await requestJSON('/api/chatgpt/sign-out', jsonOptions('POST', {accountId}));
+      applyChatGPTStatus(data, true);
+      setConnectionMessage(data.notice || 'Signed out of this ChatGPT account on this device.');
+    } catch (error) { showConnectionError(error); }
+    finally { state.chatgpt.busy = false; renderChatGPTStatus(); }
+  }
+
+  function fillModelList(models) {
+    $('modelList').replaceChildren(...models.map((model) => {
+      const option = node('option');
+      option.value = model.id;
+      option.label = model.name || model.id;
+      return option;
+    }));
   }
 
   async function refreshModels() {
-    const epoch = ++state.modelsEpoch;
+    if (state.busy || state.chatgpt.busy || state.modelsLoading) return;
     const config = connectionFormConfig();
-    if (!config.baseUrl) { $('connectionMessage').textContent = 'Enter the provider’s base URL first.'; return; }
-    const button = $('refreshModels');
-    const originalText = button.textContent;
-    button.disabled = true;
-    button.textContent = 'Checking…';
-    $('connectionMessage').textContent = 'Connecting to ' + PRESETS[config.provider].name + '…';
+    if (!config.baseUrl) { setConnectionMessage('Enter the provider’s base URL first.'); return; }
+    if (config.provider === 'chatgpt' && !state.chatgpt.status?.connected) {
+      setConnectionMessage('Continue with ChatGPT before loading models.'); return;
+    }
+    const epoch = ++state.modelsEpoch;
+    state.modelsLoading = true;
+    renderChatGPTStatus();
+    setConnectionMessage('Connecting to ' + PRESETS[config.provider].name + '…');
     try {
       const data = await requestJSON('/api/models', jsonOptions('POST', providerPayload(config, $('apiKeyInput').value)));
       if (epoch !== state.modelsEpoch) return;
-      const models = data.models || [];
-      $('modelList').replaceChildren(...models.map((model) => {
-        const option = node('option');
-        option.value = model.id;
-        option.label = model.name || model.id;
-        return option;
-      }));
+      const models = (Array.isArray(data.models) ? data.models : []).filter((model) => typeof model.id === 'string' && model.id);
+      fillModelList(models);
+      if (config.provider === 'chatgpt') {
+        state.chatgpt.models = models.map(({id, name}) => ({id, name}));
+        state.chatgpt.catalogAccountId = state.chatgpt.status?.activeAccountId || null;
+        if (!models.some((model) => model.id === $('modelInput').value)) $('modelInput').value = '';
+      }
       if (!$('modelInput').value && models.length) $('modelInput').value = models[0].id;
-      $('connectionMessage').textContent = models.length
-        ? models.length + ' models found. Choose a text-chat model, then save.'
-        : 'Connected, but no models were listed. Install an Ollama model or enter a supported model ID.';
+      setConnectionMessage(models.length
+        ? models.length + (config.provider === 'chatgpt' ? ' models available to this ChatGPT account. Choose one, then save.' : ' models found. Choose a text-chat model, then save.')
+        : config.provider === 'chatgpt'
+          ? 'No models were returned for this account. Review your ChatGPT plan and permissions.'
+          : 'Connected, but no models were listed. Install an Ollama model or enter a supported model ID.');
     } catch (error) {
-      if (epoch === state.modelsEpoch) $('connectionMessage').textContent = error.message + ' You can also enter a model ID manually.';
+      if (epoch === state.modelsEpoch) {
+        if (!await handleChangedChatGPTAccount(error, config.provider)) {
+          setConnectionMessage(error.message + (config.provider === 'chatgpt' ? '' : ' You can also enter a model ID manually.'), 'error');
+        }
+      }
     } finally {
-      button.disabled = false;
-      button.textContent = originalText;
+      if (epoch === state.modelsEpoch) {
+        state.modelsLoading = false;
+        renderChatGPTStatus();
+      }
     }
   }
 
   function saveConnection(event) {
     event.preventDefault();
+    if (state.busy || state.chatgpt.busy || state.modelsLoading) return;
     const config = connectionFormConfig();
+    if (config.provider === 'chatgpt') {
+      if (!state.chatgpt.status?.connected || !state.chatgpt.status.planEnabled) {
+        setConnectionMessage('Sign in and enable plan access with ChatGPT before saving this connection.', 'error'); return;
+      }
+      if (state.chatgpt.catalogAccountId !== state.chatgpt.status.activeAccountId ||
+          !state.chatgpt.models.some((model) => model.id === config.model)) {
+        setConnectionMessage('Load models and choose one available to the active ChatGPT account.', 'error'); return;
+      }
+    }
     if (!config.baseUrl || !config.model) {
-      $('connectionMessage').textContent = 'Enter a base URL and model ID, or use Load models to find one.';
-      return;
+      setConnectionMessage('Enter a base URL and model ID, or use Load models to find one.'); return;
     }
     try {
       const url = new URL(config.baseUrl);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error();
-    } catch (_) { $('connectionMessage').textContent = 'Enter a valid http:// or https:// base URL without credentials, query parameters, or a fragment.'; return; }
+    } catch (_) { setConnectionMessage('Enter a valid http:// or https:// base URL without credentials, query parameters, or a fragment.'); return; }
     const key = $('apiKeyInput').value.trim();
     const slot = keySlot(config.provider, config.baseUrl);
-    if (key && config.provider !== 'ollama') state.apiKeys.set(slot, key);
+    if (key && !['ollama', 'chatgpt'].includes(config.provider)) state.apiKeys.set(slot, key);
     else state.apiKeys.delete(slot);
-    state.config = config;
-    state.hasSavedConnection = true;
-    state.profiles[config.provider] = {baseUrl: config.baseUrl, model: config.model};
-    state.connection = 'Not checked';
-    saveSettings();
-    updateConnection();
+    state.connection = config.provider === 'chatgpt' ? 'ChatGPT account connected' : 'Not checked';
+    rememberConnection(config);
     $('apiKeyInput').value = '';
     $('connectionDialog').close();
     toast('Connection saved. Send a message when you’re ready.');
@@ -459,9 +736,12 @@
 
   async function sendMessage(event) {
     event.preventDefault();
-    if (state.busy) return;
+    if (state.busy || state.chatgpt.busy) return;
     let prompt = $('promptInput').value.trim();
     if (!prompt && !state.attachment) return;
+    if (state.config.provider === 'chatgpt' && (!state.chatgpt.status?.connected || !state.chatgpt.status.planEnabled)) {
+      openConnections(); toast('Connect your ChatGPT account to start chatting.'); return;
+    }
     if (!state.config.model) { openConnections(); toast('Connect a model to start chatting.'); return; }
     if (state.attachment) {
       prompt = (prompt || 'Help me understand this file.') + '\n\n[Attached text: ' + state.attachment.name + ']\n' + state.attachment.text;
@@ -472,7 +752,10 @@
     const userMessage = {role: 'user', content: prompt, status: 'pending'};
     const answer = {role: 'assistant', content: '', status: 'streaming', model: state.config.model};
     state.messages.push(userMessage, answer);
-    const sendConfig = {...state.config};
+    const sendConfig = {
+      ...state.config,
+      ...(state.config.provider === 'chatgpt' ? {accountId: state.chatgpt.status?.activeAccountId || ''} : {})
+    };
     const targetId = state.activeId;
     const temporary = state.temporary;
     $('promptInput').value = ''; resizePrompt(); clearAttachment(); setBusy(true); renderMessages(true);
@@ -496,8 +779,10 @@
         credentials: 'same-origin', signal: state.controller.signal
       });
       if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw new Error(error.error || error.message || 'The AI connection could not complete this request.');
+        const payload = await response.json().catch(() => ({}));
+        const error = new Error(payload.error || payload.message || 'The AI connection could not complete this request.');
+        if (typeof payload.code === 'string') error.code = payload.code;
+        throw error;
       }
       if (!response.body) throw new Error('Streaming is unavailable in this browser.');
       const reader = response.body.getReader();
@@ -509,7 +794,11 @@
         try { data = JSON.parse(line); }
         catch (_) { throw new Error('The provider returned an unreadable response.'); }
         if (data.type === 'token') { answer.content += data.content || ''; scheduleRender(); }
-        else if (data.type === 'error') throw new Error(data.message || 'The response was interrupted.');
+        else if (data.type === 'error') {
+          const error = new Error(data.message || 'The response was interrupted.');
+          if (typeof data.code === 'string') error.code = data.code;
+          throw error;
+        }
         else if (data.type === 'done') finished = true;
       };
       try {
@@ -552,6 +841,7 @@
       if (error.name !== 'AbortError') {
         answer.error = error.message;
         state.connection = 'Check connection'; updateConnection();
+        await handleChangedChatGPTAccount(error, sendConfig.provider);
       }
     } finally {
       state.controller = null; setBusy(false); renderMessages(true); $('promptInput').focus();
@@ -719,14 +1009,22 @@
     $('stopButton').addEventListener('click', () => state.controller?.abort());
     $('connectionForm').addEventListener('submit', saveConnection);
     $('refreshModels').addEventListener('click', refreshModels);
+    $('chatgptSignInButton').addEventListener('click', () => beginChatGPTSignIn());
+    $('chatgptAddAccount').addEventListener('click', () => beginChatGPTSignIn(false, true));
+    $('chatgptReauthorize').addEventListener('click', () => beginChatGPTSignIn(true));
+    $('chatgptSignOut').addEventListener('click', signOutChatGPTAccount);
+    $('chatgptAccountSelect').addEventListener('change', selectChatGPTAccount);
     $('providerSelect').addEventListener('change', () => {
       ++state.modelsEpoch;
+      state.modelsLoading = false;
       const provider = $('providerSelect').value;
       const profile = state.profiles[provider] || state.providers.find((item) => item.id === provider) || PRESETS[provider];
-      $('baseUrlInput').value = profile.baseUrl || '';
-      $('modelInput').value = profile.model || state.providers.find((item) => item.id === provider)?.model || '';
-      $('apiKeyInput').value = state.apiKeys.get(keySlot(provider, profile.baseUrl || '')) || '';
-      $('modelList').replaceChildren(); $('connectionMessage').textContent = ''; updateKeyHelp();
+      $('baseUrlInput').value = provider === 'chatgpt' ? PRESETS.chatgpt.baseUrl : profile.baseUrl || PRESETS[provider].baseUrl || '';
+      $('modelInput').value = provider === 'chatgpt' ? profile.model || ''
+        : profile.model || state.providers.find((item) => item.id === provider)?.model || PRESETS[provider].model || '';
+      $('apiKeyInput').value = provider === 'chatgpt' ? '' : state.apiKeys.get(keySlot(provider, $('baseUrlInput').value)) || '';
+      $('modelList').replaceChildren(); setConnectionMessage(''); updateKeyHelp();
+      if (provider === 'chatgpt') { fillModelList(state.chatgpt.models); loadChatGPTStatus(); }
     });
     $('baseUrlInput').addEventListener('change', () => {
       ++state.modelsEpoch; $('modelList').replaceChildren();
@@ -816,11 +1114,16 @@
       const config = await requestJSON('/api/config');
       state.serverConfig = config; state.providers = config.providers || [];
       if (!state.hasSavedConnection && PRESETS[config.provider]) {
-        state.config = {provider: config.provider, baseUrl: config.baseUrl || PRESETS[config.provider].baseUrl, model: config.model || ''};
+        state.config = {
+          provider: config.provider,
+          baseUrl: config.provider === 'chatgpt' ? PRESETS.chatgpt.baseUrl : config.baseUrl || PRESETS[config.provider].baseUrl,
+          model: config.provider === 'chatgpt' ? '' : config.model || PRESETS[config.provider].model || ''
+        };
       }
       updateConnection(); await loadHistory();
     } catch (error) { toast(error.message, 'error'); }
     if (new URLSearchParams(location.search).has('settings')) openConnections();
+    else if (state.config.provider === 'chatgpt') loadChatGPTStatus();
   }
   init().catch(() => toast('JARVIS could not finish starting. Refresh the page to try again.', 'error'));
 })();
